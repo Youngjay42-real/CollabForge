@@ -58,6 +58,7 @@ import {
   type Dashboard,
   type Contribution,
   type Milestone,
+  type ProjectDraft,
 } from "@/lib/domain";
 import { usePollarAccount } from "@/lib/pollar-account";
 import { useAccount } from "@/lib/account";
@@ -435,9 +436,11 @@ export default function Workspace() {
           ? "dashboard"
           : path === "/profile"
             ? "profile"
-            : detailId
-              ? "detail"
-              : "missing";
+            : path === "/admin"
+              ? "admin"
+              : detailId
+                ? "detail"
+                : "missing";
   return (
     <>
       <a className="skip-link" href="#main">
@@ -557,6 +560,7 @@ export default function Workspace() {
             onCreateAccount={() => setAccountOpen(true)}
           />
         )}
+        {page === "admin" && <AdminPage notify={setNotice} />}
         {page === "missing" && (
           <section className="page-shell">
             <Empty title="This page is still an idea.">
@@ -849,7 +853,7 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
     account = useAccount(),
     pollar = usePollarAccount(),
     router = useRouter(),
-    who = wallet.publicKey?.toBase58() || pollar.solanaWallet || "pollar";
+    who = wallet.publicKey?.toBase58() || pollar.solanaWallet || account.user?.id || "pollar";
   const [name, setName] = useState(""),
     [description, setDescription] = useState(""),
     [goal, setGoal] = useState(""),
@@ -860,9 +864,90 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
     [milestones, setMilestones] = useState<Milestone[]>([
       { title: "", description: "" },
     ]),
+    [draftId, setDraftId] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
+    [savingDraft, setSavingDraft] = useState(false),
     [step, setStep] = useState("");
   const [pending, savePending] = useRecovery("collabforge:create:" + who);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("draft");
+    if (id) setDraftId(id);
+  }, []);
+  useEffect(() => {
+    if (DEMO || !account.token || !draftId) return;
+    let cancelled = false;
+    void api<{ items: ProjectDraft[] }>("/projects/drafts", {}, account.token)
+      .then((result) => {
+        if (cancelled) return;
+        const draft = result.items.find((item) => item.id === draftId);
+        if (!draft) return;
+        setName(draft.name || "");
+        setDescription(draft.description || "");
+        setGoal(draft.funding_goal_sol || "");
+        setDeadline(
+          draft.funding_deadline ||
+            new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10),
+        );
+        setMilestones(
+          draft.milestones?.length
+            ? draft.milestones.map((m) => ({
+                title: m.title || "",
+                description: m.description || "",
+              }))
+            : [{ title: "", description: "" }],
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [DEMO, account.token, draftId]);
+  function draftPayload() {
+    return {
+      name: name.trim(),
+      description: description.trim(),
+      funding_goal_sol: goal.trim(),
+      funding_deadline: deadline,
+      milestones: milestones.map((m) => ({
+        title: m.title.trim(),
+        description: m.description.trim(),
+      })),
+    };
+  }
+  async function saveDraft(options?: { quiet?: boolean }) {
+    if (!account.token) throw new Error("Sign in to save a draft.");
+    setSavingDraft(true);
+    if (!options?.quiet) notify(null);
+    try {
+      const body = JSON.stringify(draftPayload());
+      const saved = draftId
+        ? await api<ProjectDraft>(
+            `/projects/drafts/${draftId}`,
+            { method: "PUT", body },
+            account.token,
+          )
+        : await api<ProjectDraft>(
+            "/projects/drafts",
+            { method: "POST", body },
+            account.token,
+          );
+      setDraftId(saved.id);
+      if (!options?.quiet) {
+        router.replace("/create?draft=" + saved.id);
+        notify({
+          kind: "success",
+          text: "Draft saved. You can leave and continue this project later from your dashboard.",
+        });
+      }
+      return saved;
+    } catch (e) {
+      if (!options?.quiet) notify({ kind: "error", text: errorMessage(e) });
+      else throw e;
+      return null;
+    } finally {
+      setSavingDraft(false);
+    }
+  }
   async function submit(event?: FormEvent) {
     event?.preventDefault();
     setBusy(true);
@@ -873,11 +958,12 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
       if (DEMO)
         throw new Error("Demo mode is read-only.");
       if (!wallet.publicKey || !wallet.signTransaction) {
+        await saveDraft({ quiet: true });
         notify({
           kind: "success",
-          text: "Pollar is linked. For this hackathon demo, fund projects with Pollar from any project page — browser wallets are optional.",
+          text: "Progress saved as a draft. Continue anytime from your dashboard. Funding uses Pollar.",
         });
-        router.push("/");
+        router.push("/dashboard");
         return;
       }
       setStep("Verify your wallet…");
@@ -933,6 +1019,13 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
         token,
       );
       savePending(null);
+      if (draftId && account.token) {
+        try {
+          await api(`/projects/drafts/${draftId}`, { method: "DELETE" }, account.token);
+        } catch {
+          /* Published project matters more than draft cleanup. */
+        }
+      }
       notify({
         kind: "success",
         text: "Your project is ready for collaborators.",
@@ -948,18 +1041,6 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
   }
   if (!DEMO && !account.user)
     return <ProjectAccessPage onCreateAccount={onCreateAccount} />;
-  if (!DEMO && !pollar.ready)
-    return (
-      <section className="page-shell narrow">
-        <Link className="back-link" href="/">Back to Explore</Link>
-        <div className="page-intro">
-          <span className="eyebrow">POLLAR PAYMENTS</span>
-          <h1>Link Pollar to publish.</h1>
-          <p>This hackathon demo uses Pollar for Solana payments. Browser wallets are optional.</p>
-        </div>
-        <PaymentAccess />
-      </section>
-    );
   return (
     <section className="page-shell">
       <Link className="back-link" href="/">
@@ -967,8 +1048,11 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
       </Link>
       <div className="page-intro">
         <span className="eyebrow">LET’S MAKE IT HAPPEN</span>
-        <h1>Bring your idea to life.</h1>
-        <p>A clear vision. A shared goal. A plan to build it together.</p>
+        <h1>{draftId ? "Continue your project." : "Bring your idea to life."}</h1>
+        <p>
+          Save a draft anytime and come back later. Publish when the plan is ready —
+          funding uses Pollar.
+        </p>
       </div>
       <div className="form-layout">
         <form className="panel form-panel" onSubmit={submit}>
@@ -1028,6 +1112,9 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
               <h2>Make a plan</h2>
               <span>{milestones.length}/10 milestones</span>
             </div>
+            <p className="form-note milestone-help">
+              Break the work into checkpoints. Start with one milestone — add more only if you need them.
+            </p>
             {milestones.map((m, i) => (
               <div className="milestone-editor" key={i}>
                 <div>
@@ -1046,7 +1133,7 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
                   )}
                 </div>
                 <label>
-                  <span className="sr-only">Milestone {i + 1} title</span>
+                  Milestone title
                   <input
                     required
                     maxLength={120}
@@ -1058,11 +1145,11 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
                         ),
                       )
                     }
-                    placeholder="A clear, achievable outcome"
+                    placeholder="Ship the first working prototype"
                   />
                 </label>
                 <label>
-                  <span className="sr-only">Milestone {i + 1} description</span>
+                  What done looks like
                   <textarea
                     maxLength={2000}
                     rows={2}
@@ -1074,22 +1161,22 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
                         ),
                       )
                     }
-                    placeholder="What does done look like?"
+                    placeholder="Optional details for collaborators"
                   />
                 </label>
               </div>
             ))}
-            <button
-              type="button"
-              className="button add-milestone"
-              disabled={milestones.length >= 10}
-              onClick={() =>
-                setMilestones([...milestones, { title: "", description: "" }])
-              }
-            >
-              <Plus size={18} />
-              Add milestone
-            </button>
+            {milestones.length < 10 && (
+              <button
+                type="button"
+                className="text-link add-milestone-link"
+                onClick={() =>
+                  setMilestones([...milestones, { title: "", description: "" }])
+                }
+              >
+                <Plus size={16} /> Add another milestone
+              </button>
+            )}
           </fieldset>
           {pending ? (
             <RecoveryPanel
@@ -1099,21 +1186,37 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
               onClear={() => savePending(null)}
             />
           ) : (
-            <>
+            <div className="create-actions">
+              <button
+                type="button"
+                className="button secondary full"
+                disabled={busy || savingDraft || DEMO}
+                onClick={() => void saveDraft()}
+              >
+                {savingDraft ? "Saving draft…" : draftId ? "Save progress" : "Save draft & finish later"}
+              </button>
               <button
                 className="button primary full"
                 disabled={busy || DEMO || !pollar.ready}
               >
-                {busy ? step : wallet.connected ? "Create project" : "Continue with Pollar"}
+                {busy ? step || "Publishing…" : "Publish project"}
               </button>
+              {!pollar.ready && (
+                <div className="payment-inline">
+                  <p>Link Pollar before publishing so the project can receive funding.</p>
+                  {pollar.configured ? (
+                    <button type="button" className="button secondary full" onClick={pollar.openLogin}>
+                      Link Pollar payments
+                    </button>
+                  ) : (
+                    <p className="field-error">Pollar is not configured in this environment.</p>
+                  )}
+                </div>
+              )}
               <p className="form-note">
-                {DEMO
-                  ? "Read-only demo. Transactions are disabled."
-                  : wallet.connected
-                    ? `Your wallet pays account rent and transaction fees on ${NETWORK}. Funding uses Pollar.`
-                    : "Hackathon demo: Pollar handles Solana payments. Browser wallets like Phantom are optional."}
+                Drafts stay on your dashboard until you publish. You can stop anytime and continue later.
               </p>
-            </>
+            </div>
           )}
         </form>
         <aside>
@@ -1901,6 +2004,27 @@ function DashboardPage({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
               </button>
             )}
           </div>
+          {!!data?.drafts?.length && (
+            <>
+              <div className="section-heading">
+                <h2>Continue drafting</h2>
+              </div>
+              <div className="panel activity">
+                {data.drafts.map((draft) => (
+                  <Link key={draft.id} href={`/create?draft=${draft.id}`}>
+                    <Mark />
+                    <span>
+                      <strong>{draft.name || "Untitled draft"}</strong>
+                      <small>
+                        Updated {new Date(draft.updated_at).toLocaleString()} · Resume anytime
+                      </small>
+                    </span>
+                    <strong>Continue</strong>
+                  </Link>
+                ))}
+              </div>
+            </>
+          )}
           {projects.length ? (
             <div className="project-grid">
               {projects.map((p, i) => (
@@ -2160,6 +2284,198 @@ function Profile({
             </div>
           </div>
           <PollarWalletPanel notify={notify} />
+        </>
+      )}
+    </section>
+  );
+}
+
+type AdminOverview = {
+  counts: {
+    users: number;
+    projects: number;
+    drafts: number;
+    contributions: number;
+    transactions: number;
+  };
+  users: User[];
+  projects: Project[];
+  drafts: ProjectDraft[];
+  contributions: Contribution[];
+  transactions: {
+    signature: string;
+    user_id: string;
+    project_id: string;
+    kind: string;
+    created_at: string;
+  }[];
+};
+
+function AdminPage({ notify }: { notify: Notify }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [token, setToken] = useState<string | null>(null);
+  const [data, setData] = useState<AdminOverview | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    try {
+      setToken(localStorage.getItem("collabforge:admin") || null);
+    } catch {
+      setToken(null);
+    }
+  }, []);
+  async function load(adminToken: string) {
+    setBusy(true);
+    try {
+      setData(await api<AdminOverview>("/admin/overview", {}, adminToken));
+    } catch (e) {
+      setData(null);
+      try {
+        localStorage.removeItem("collabforge:admin");
+      } catch {}
+      setToken(null);
+      notify({ kind: "error", text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (token) void load(token);
+  }, [token]);
+  async function login(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    notify(null);
+    try {
+      const session = await api<{ access_token: string }>("/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+      try {
+        localStorage.setItem("collabforge:admin", session.access_token);
+      } catch {}
+      setToken(session.access_token);
+    } catch (e) {
+      notify({ kind: "error", text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  function logout() {
+    try {
+      localStorage.removeItem("collabforge:admin");
+    } catch {}
+    setToken(null);
+    setData(null);
+  }
+  if (!token) {
+    return (
+      <section className="page-shell narrow">
+        <div className="page-intro">
+          <span className="eyebrow">OPERATOR ACCESS</span>
+          <h1>Admin dashboard.</h1>
+          <p>Sign in with the ADMIN_EMAIL and ADMIN_PASSWORD from your environment.</p>
+        </div>
+        <form className="panel form-panel" onSubmit={login}>
+          <label>
+            Admin email
+            <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
+          </label>
+          <label>
+            Admin password
+            <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+          </label>
+          <button className="button primary" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+      </section>
+    );
+  }
+  return (
+    <section className="page-shell">
+      <div className="section-heading page-intro">
+        <div>
+          <span className="eyebrow">OPERATOR ACCESS</span>
+          <h1>Platform overview.</h1>
+          <p>Users, project posts, drafts, contributions, and confirmed transactions.</p>
+        </div>
+        <div className="button-row">
+          <button className="button secondary" disabled={busy} onClick={() => token && void load(token)}>
+            Refresh
+          </button>
+          <button className="button secondary" onClick={logout}>
+            Sign out
+          </button>
+        </div>
+      </div>
+      {!data ? (
+        busy ? <Loading /> : <Empty title="Could not load admin data.">Refresh and try again.</Empty>
+      ) : (
+        <>
+          <div className="dashboard-stats">
+            <div className="panel"><small>Users</small><strong>{data.counts.users}</strong></div>
+            <div className="panel"><small>Projects</small><strong>{data.counts.projects}</strong></div>
+            <div className="panel"><small>Drafts</small><strong>{data.counts.drafts}</strong></div>
+            <div className="panel"><small>Contributions</small><strong>{data.counts.contributions}</strong></div>
+            <div className="panel"><small>Transactions</small><strong>{data.counts.transactions}</strong></div>
+          </div>
+          <div className="section-heading"><h2>Users</h2></div>
+          <div className="panel admin-table">
+            {data.users.map((user) => (
+              <div className="admin-row" key={user.id}>
+                <strong>{user.username || "Unnamed"}</strong>
+                <span>{user.email || "No email"}</span>
+                <span className="mono">{user.wallet_address ? shortAddress(user.wallet_address) : "No wallet"}</span>
+              </div>
+            ))}
+          </div>
+          <div className="section-heading spaced"><h2>Published projects</h2></div>
+          <div className="panel admin-table">
+            {data.projects.map((project) => (
+              <Link className="admin-row" key={project.id} href={`/projects/${project.id}`}>
+                <strong>{project.name}</strong>
+                <span>{formatSol(project.total_funded)} / {formatSol(project.funding_goal)} SOL</span>
+                <span>{project.status}</span>
+              </Link>
+            ))}
+          </div>
+          <div className="section-heading spaced"><h2>Saved drafts</h2></div>
+          <div className="panel admin-table">
+            {data.drafts.length ? data.drafts.map((draft) => (
+              <div className="admin-row" key={draft.id}>
+                <strong>{draft.name || "Untitled draft"}</strong>
+                <span>{draft.user_id ? shortAddress(draft.user_id) : "User"}</span>
+                <span>{new Date(draft.updated_at).toLocaleString()}</span>
+              </div>
+            )) : <p className="form-note">No drafts yet.</p>}
+          </div>
+          <div className="section-heading spaced"><h2>Recent contributions</h2></div>
+          <div className="panel admin-table">
+            {data.contributions.map((item) => (
+              <div className="admin-row" key={item.id}>
+                <strong>{item.project_name || item.project_id}</strong>
+                <span>{formatSol(item.amount)} SOL</span>
+                <span className="mono">{shortAddress(item.contributor_wallet)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="section-heading spaced"><h2>Recent transactions</h2></div>
+          <div className="panel admin-table">
+            {data.transactions.map((item) => (
+              <a
+                className="admin-row"
+                key={item.signature}
+                href={explorerUrl(item.signature, "tx")}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <strong>{item.kind}</strong>
+                <span className="mono">{shortAddress(item.signature)}</span>
+                <span>{new Date(item.created_at).toLocaleString()}</span>
+              </a>
+            ))}
+          </div>
         </>
       )}
     </section>

@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from . import auth
-from .auth import current_user, limit_user, public_user
+from .auth import current_user, limit_user, public_user, require_admin
 from .chain import SolanaChain, Snapshot
 from .config import Settings
 from .database import get_db
@@ -27,6 +27,7 @@ from .models import (
     EquityClaim,
     Milestone,
     Project,
+    ProjectDraftPost,
     ProjectInvitation,
     ProjectMember,
     TransactionIntent,
@@ -36,6 +37,7 @@ from .models import (
     now,
 )
 from .schemas import (
+    AdminLoginInput,
     ConfirmInput,
     ContributeInput,
     ProfileInput,
@@ -43,6 +45,7 @@ from .schemas import (
     ProjectDraft,
     InvitationInput,
     MemberRoleInput,
+    SavedDraftInput,
     VerifiersInput,
 )
 
@@ -95,8 +98,13 @@ def ensure_account_schema(engine: Any) -> None:
 
 
 def prepare_database(engine: Any, database_url: str) -> None:
-    if not inspect(engine).has_table("users"):
+    try:
         apply_migrations(database_url)
+    except Exception as exc:
+        if not inspect(engine).has_table("users"):
+            raise RuntimeError(
+                "Could not migrate the database. Run `alembic upgrade head`."
+            ) from exc
     ensure_account_schema(engine)
 
 
@@ -335,7 +343,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
     application.include_router(auth.router)
@@ -452,6 +460,18 @@ def create_app(
         db.commit()
         return public_user(user)
 
+    def draft_view(item: ProjectDraftPost) -> dict[str, Any]:
+        return {
+            "id": item.id,
+            "name": item.name,
+            "description": item.description,
+            "funding_goal_sol": item.funding_goal_sol,
+            "funding_deadline": item.funding_deadline,
+            "milestones": item.milestones or [],
+            "created_at": aware(item.created_at),
+            "updated_at": aware(item.updated_at),
+        }
+
     @application.get("/users/me/dashboard")
     def dashboard(
         user: User = Depends(current_user), db: Session = Depends(get_db)
@@ -461,6 +481,11 @@ def create_app(
             .where(Contribution.contributor_wallet == user.wallet_address)
             .order_by(Contribution.created_at.desc())
         ).all()
+        drafts = db.scalars(
+            select(ProjectDraftPost)
+            .where(ProjectDraftPost.user_id == user.id)
+            .order_by(ProjectDraftPost.updated_at.desc())
+        ).all()
         return {
             "user": public_user(user),
             "projects": [
@@ -469,6 +494,7 @@ def create_app(
                     select(Project).where(Project.creator_wallet == user.wallet_address)
                 )
             ],
+            "drafts": [draft_view(item) for item in drafts],
             "contributions": [
                 {
                     **contribution_view(c),
@@ -503,6 +529,146 @@ def create_app(
                     sum(int(c.equity_earned) for c in contributions if not c.refunded)
                 ),
             },
+        }
+
+    @application.get("/projects/drafts")
+    def list_drafts(
+        user: User = Depends(current_user), db: Session = Depends(get_db)
+    ) -> dict[str, Any]:
+        items = db.scalars(
+            select(ProjectDraftPost)
+            .where(ProjectDraftPost.user_id == user.id)
+            .order_by(ProjectDraftPost.updated_at.desc())
+        ).all()
+        return {"items": [draft_view(item) for item in items]}
+
+    @application.post("/projects/drafts", status_code=201)
+    def create_draft(
+        body: SavedDraftInput,
+        request: Request,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        limit_user(request, user)
+        item = ProjectDraftPost(
+            user_id=user.id,
+            name=body.name.strip(),
+            description=body.description.strip(),
+            funding_goal_sol=body.funding_goal_sol.strip(),
+            funding_deadline=body.funding_deadline.strip(),
+            milestones=[m.model_dump() for m in body.milestones] or [
+                {"title": "", "description": ""}
+            ],
+        )
+        db.add(item)
+        db.commit()
+        return draft_view(item)
+
+    @application.put("/projects/drafts/{draft_id}")
+    def update_draft(
+        draft_id: str,
+        body: SavedDraftInput,
+        request: Request,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        limit_user(request, user)
+        item = db.get(ProjectDraftPost, draft_id)
+        require(item is not None and item.user_id == user.id, "NOT_FOUND", "Draft not found.", 404)
+        item.name = body.name.strip()
+        item.description = body.description.strip()
+        item.funding_goal_sol = body.funding_goal_sol.strip()
+        item.funding_deadline = body.funding_deadline.strip()
+        item.milestones = [m.model_dump() for m in body.milestones] or [
+            {"title": "", "description": ""}
+        ]
+        item.updated_at = now()
+        db.commit()
+        return draft_view(item)
+
+    @application.delete("/projects/drafts/{draft_id}", status_code=204)
+    def delete_draft(
+        draft_id: str,
+        request: Request,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> None:
+        limit_user(request, user)
+        item = db.get(ProjectDraftPost, draft_id)
+        require(item is not None and item.user_id == user.id, "NOT_FOUND", "Draft not found.", 404)
+        db.delete(item)
+        db.commit()
+
+    @application.post("/admin/login")
+    def admin_login(body: AdminLoginInput, request: Request) -> dict[str, Any]:
+        settings = request.app.state.settings
+        auth.limit_ip(request, "admin-login", 8)
+        require(
+            settings.admin_enabled,
+            "ADMIN_DISABLED",
+            "Admin access is not configured.",
+            503,
+        )
+        require(
+            body.email == settings.admin_email
+            and body.password == settings.admin_password,
+            "INVALID_LOGIN",
+            "Admin email or password is incorrect.",
+            401,
+        )
+        return auth.admin_session_result(settings)
+
+    @application.get("/admin/overview")
+    def admin_overview(
+        _: None = Depends(require_admin), db: Session = Depends(get_db)
+    ) -> dict[str, Any]:
+        users = db.scalars(select(User).order_by(User.created_at.desc())).all()
+        projects = db.scalars(select(Project).order_by(Project.created_at.desc())).all()
+        drafts = db.scalars(
+            select(ProjectDraftPost).order_by(ProjectDraftPost.updated_at.desc())
+        ).all()
+        contributions = db.scalars(
+            select(Contribution).order_by(Contribution.created_at.desc()).limit(200)
+        ).all()
+        receipts = db.scalars(
+            select(TransactionReceipt).order_by(TransactionReceipt.created_at.desc()).limit(200)
+        ).all()
+        return {
+            "counts": {
+                "users": len(users),
+                "projects": len(projects),
+                "drafts": len(drafts),
+                "contributions": db.scalar(select(func.count()).select_from(Contribution)) or 0,
+                "transactions": db.scalar(select(func.count()).select_from(TransactionReceipt))
+                or 0,
+            },
+            "users": [public_user(user) for user in users],
+            "projects": [project_view(db, project) for project in projects],
+            "drafts": [
+                {**draft_view(item), "user_id": item.user_id} for item in drafts
+            ],
+            "contributions": [
+                {
+                    **contribution_view(item),
+                    "project_name": (
+                        project.name
+                        if (project := db.get(Project, item.project_id)) is not None
+                        else None
+                    ),
+                }
+                for item in contributions
+            ],
+            "transactions": [
+                {
+                    "signature": item.signature,
+                    "user_id": item.user_id,
+                    "project_id": item.project_id,
+                    "kind": item.kind,
+                    "result": item.result,
+                    "created_at": aware(item.created_at),
+                }
+                for item in receipts
+            ],
         }
 
     @application.get("/projects")

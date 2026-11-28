@@ -167,3 +167,22 @@ class MemberRoleInput(Input):
         if value not in {"contributor", "maintainer"}:
             raise ValueError("Role must be contributor or maintainer.")
         return value
+
+
+class DraftMilestoneInput(Input):
+    title: str = Field(default="", max_length=120)
+    description: str = Field(default="", max_length=2000)
+
+
+class SavedDraftInput(Input):
+    name: str = Field(default="", max_length=32)
+    description: str = Field(default="", max_length=5000)
+    funding_goal_sol: str = Field(default="", max_length=32)
+    funding_deadline: str = Field(default="", max_length=32)
+    milestones: list[DraftMilestoneInput] = Field(default_factory=list, max_length=10)
+
+
+class AdminLoginInput(Input):
+    email: str
+    password: str = Field(min_length=1, max_length=128)
+    _email = field_validator("email")(normalized_email)

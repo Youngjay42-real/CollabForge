@@ -66,9 +66,21 @@ export interface User {
   avatar_url?: string | null;
   reputation_score: number;
 }
+export interface ProjectDraft {
+  id: string;
+  name: string;
+  description: string;
+  funding_goal_sol: string;
+  funding_deadline: string;
+  milestones: Milestone[];
+  created_at: string;
+  updated_at: string;
+  user_id?: string;
+}
 export interface Dashboard {
   user: User;
   projects: Project[];
+  drafts?: ProjectDraft[];
   contributions: Contribution[];
   invitations: Invitation[];
   totals: { contributed: string; equity_earned: string };

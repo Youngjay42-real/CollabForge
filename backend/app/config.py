@@ -28,6 +28,8 @@ class Settings:
     redis_url: str = ""
     jwt_minutes: int = 30
     cors_origins: str = "http://localhost:3000"
+    admin_email: str = ""
+    admin_password: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -58,7 +60,13 @@ class Settings:
             redis_url=os.getenv("REDIS_URL", ""),
             jwt_minutes=int(os.getenv("JWT_MINUTES", "30")),
             cors_origins=cors_origins or cls.cors_origins,
+            admin_email=os.getenv("ADMIN_EMAIL", "").strip().lower(),
+            admin_password=os.getenv("ADMIN_PASSWORD", ""),
         )
+
+    @property
+    def admin_enabled(self) -> bool:
+        return bool(self.admin_email and self.admin_password)
 
     @property
     def domain(self) -> str:

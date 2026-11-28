@@ -1134,6 +1134,44 @@ textarea {
 .milestone-editor label:last-child {
   margin-bottom: 0;
 }
+.create-actions {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+.milestone-help {
+  margin: 0 0 12px;
+}
+.add-milestone-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.admin-table {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.admin-row {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+}
+.admin-row:first-child {
+  border-top: 0;
+}
+.admin-row span {
+  color: var(--muted);
+  font-size: 14px;
+}
 .add-milestone {
   background: #fbfcff;
   color: #6177a8;

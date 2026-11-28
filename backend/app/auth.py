@@ -182,6 +182,60 @@ def session_result(user: User, settings: Any) -> dict[str, Any]:
     }
 
 
+def admin_session_result(settings: Any) -> dict[str, Any]:
+    issued = now()
+    token = jwt.encode(
+        {
+            "sub": "admin",
+            "role": "admin",
+            "iat": issued,
+            "exp": issued + timedelta(minutes=settings.jwt_minutes),
+            "iss": settings.app_origin,
+            "aud": "collabforge-admin",
+        },
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": settings.jwt_minutes * 60,
+        "admin": {"email": settings.admin_email},
+    }
+
+
+def require_admin(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+) -> None:
+    settings = request.app.state.settings
+    require(
+        settings.admin_enabled,
+        "ADMIN_DISABLED",
+        "Admin access is not configured.",
+        503,
+    )
+    if not credentials or credentials.scheme.lower() != "bearer":
+        raise ApiError("UNAUTHENTICATED", "Sign in as admin.", 401)
+    try:
+        claims = jwt.decode(
+            credentials.credentials,
+            settings.jwt_secret,
+            algorithms=["HS256"],
+            issuer=settings.app_origin,
+            audience="collabforge-admin",
+            options={"require": ["sub", "exp", "iat", "iss", "aud", "role"]},
+        )
+    except (jwt.PyJWTError, TypeError, ValueError):
+        raise ApiError("INVALID_TOKEN", "Admin session expired. Sign in again.", 401)
+    require(
+        claims.get("role") == "admin" and claims.get("sub") == "admin",
+        "FORBIDDEN",
+        "Admin access required.",
+        403,
+    )
+
+
 @router.post("/register", status_code=201)
 def register(
     body: RegisterInput, request: Request, db: Session = Depends(get_db)

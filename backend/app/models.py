@@ -127,6 +127,21 @@ class AuthChallenge(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ProjectDraftPost(Base):
+    """Unpublished project posts users can save and resume later."""
+
+    __tablename__ = "project_drafts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(32), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    funding_goal_sol: Mapped[str] = mapped_column(String(32), default="")
+    funding_deadline: Mapped[str] = mapped_column(String(32), default="")
+    milestones: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class TransactionIntent(Base):
     __tablename__ = "transaction_intents"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

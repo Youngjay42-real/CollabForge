@@ -103,6 +103,69 @@ def test_empty_database_migrates_on_startup(tmp_path) -> None:
         assert created.json()["user"]["email"] == "neon@example.com"
 
 
+def test_project_draft_save_and_admin_overview(environment, monkeypatch) -> None:
+    _, client, _ = environment
+    account = client.post(
+        "/auth/register",
+        json={
+            "email": "drafter@example.com",
+            "password": "correct-horse-42",
+            "username": "Drafter",
+        },
+    ).json()
+    headers = {"Authorization": "Bearer " + account["access_token"]}
+    created = client.post(
+        "/projects/drafts",
+        headers=headers,
+        json={
+            "name": "Half-built",
+            "description": "Still writing this.",
+            "funding_goal_sol": "2",
+            "funding_deadline": "2030-01-01",
+            "milestones": [{"title": "First cut", "description": ""}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    drafts = client.get("/projects/drafts", headers=headers)
+    assert drafts.status_code == 200
+    assert drafts.json()["items"][0]["name"] == "Half-built"
+    dashboard = client.get("/users/me/dashboard", headers=headers)
+    assert dashboard.status_code == 200
+    assert dashboard.json()["drafts"][0]["name"] == "Half-built"
+    monkeypatch.setenv("ADMIN_EMAIL", "ops@collabforge.test")
+    monkeypatch.setenv("ADMIN_PASSWORD", "ops-secret-42")
+    from app.config import Settings
+
+    client.app.state.settings = Settings(
+        database_url=client.app.state.settings.database_url,
+        jwt_secret=client.app.state.settings.jwt_secret,
+        app_origin=client.app.state.settings.app_origin,
+        cors_origins=client.app.state.settings.cors_origins,
+        program_id=client.app.state.settings.program_id,
+        admin_email="ops@collabforge.test",
+        admin_password="ops-secret-42",
+    )
+    denied = client.post(
+        "/admin/login",
+        json={"email": "ops@collabforge.test", "password": "wrong"},
+    )
+    assert denied.status_code == 401
+    admin = client.post(
+        "/admin/login",
+        json={"email": "ops@collabforge.test", "password": "ops-secret-42"},
+    )
+    assert admin.status_code == 200, admin.text
+    overview = client.get(
+        "/admin/overview",
+        headers={"Authorization": "Bearer " + admin.json()["access_token"]},
+    )
+    assert overview.status_code == 200, overview.text
+    body = overview.json()
+    assert body["counts"]["users"] >= 1
+    assert body["counts"]["drafts"] >= 1
+    assert any(item["name"] == "Half-built" for item in body["drafts"])
+
+
 def test_invalid_register_email_returns_clear_ui_message(environment) -> None:
     _, client, _ = environment
     response = client.post(
