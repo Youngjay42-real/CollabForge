@@ -157,6 +157,18 @@ export function phase(p: Project): string {
       : "open";
 }
 export function errorMessage(e: unknown): string {
+  const code =
+    e && typeof e === "object" && "code" in e && typeof (e as { code: unknown }).code === "string"
+      ? (e as { code: string }).code
+      : e instanceof Error && /^[A-Z][A-Z0-9_]+$/.test(e.message)
+        ? e.message
+        : null;
+  if (code === "SDK_WALLET_PROVISIONING_DISABLED") {
+    return "Pollar wallet creation is set to Never. In the Pollar dashboard open Wallets → Settings and set Wallet creation to On demand (or At login), then try again.";
+  }
+  if (code === "SDK_WALLET_REQUIRED") {
+    return "Create a Pollar Solana wallet before continuing.";
+  }
   return e instanceof Error ? e.message : "Something went wrong. Please retry.";
 }
 const samples = [

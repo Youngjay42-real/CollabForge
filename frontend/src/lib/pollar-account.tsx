@@ -16,7 +16,7 @@ type PollarAccount = {
   openLogin: () => void;
   logout: () => void;
   retryConfig: () => void;
-  createWallet: () => Promise<void>;
+  createWallet: () => Promise<string | null>;
   openWalletBalance: () => void;
   openSend: () => void;
   openReceive: () => void;
@@ -62,7 +62,16 @@ function PollarAccountBridge({ children }: { children: ReactNode }) {
         logout: pollar.logout,
         retryConfig: pollar.retryConfig,
         createWallet: async () => {
-          await pollar.createWallet();
+          const created = await pollar.createWallet();
+          const fromResult =
+            created && typeof created === "object" && "address" in created
+              ? String((created as { address?: string }).address ?? "")
+              : "";
+          if (fromResult) return fromResult;
+          return (
+            pollar.wallets.find((wallet) => wallet.chain === "SOLANA")?.address ??
+            null
+          );
         },
         openWalletBalance: pollar.openWalletBalanceModal,
         openSend: pollar.openSendModal,

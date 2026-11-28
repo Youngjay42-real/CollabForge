@@ -979,10 +979,24 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
       // Hackathon / Pollar path: publish a visible Explore listing without Phantom.
       if (!wallet.publicKey || !wallet.signTransaction) {
         setStep("Publishing with Pollar…");
-        if (!pollar.solanaWallet) await pollar.createWallet();
-        const paymentWallet = pollar.solanaWallet;
-        if (!paymentWallet)
-          throw new Error("Create a Pollar Solana wallet before publishing.");
+        let paymentWallet = pollar.solanaWallet;
+        if (!paymentWallet && pollar.ready) {
+          try {
+            paymentWallet = await pollar.createWallet();
+          } catch (walletError) {
+            // Pollar "Never" mode blocks provisioning; still publish the listing.
+            const code =
+              walletError &&
+              typeof walletError === "object" &&
+              "code" in walletError &&
+              typeof (walletError as { code: unknown }).code === "string"
+                ? (walletError as { code: string }).code
+                : walletError instanceof Error
+                  ? walletError.message
+                  : "";
+            if (code !== "SDK_WALLET_PROVISIONING_DISABLED") throw walletError;
+          }
+        }
         const created = await api<Project>(
           "/projects/listings",
           {
@@ -993,7 +1007,7 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
               funding_goal: amount.toString(),
               funding_deadline: fundingDeadline,
               milestones: clean,
-              creator_wallet: paymentWallet,
+              ...(paymentWallet ? { creator_wallet: paymentWallet } : {}),
             }),
           },
           token,
@@ -1001,7 +1015,9 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
         await clearDraft(token);
         notify({
           kind: "success",
-          text: "Your project is live on Explore. Backers can fund it with Pollar.",
+          text: paymentWallet
+            ? "Your project is live on Explore. Backers can fund it with Pollar."
+            : "Project is live on Explore. Enable Pollar wallet creation (On demand) in the Pollar dashboard to attach payments.",
         });
         router.push("/projects/" + created.id);
         return;
@@ -1236,6 +1252,13 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
                     <p className="field-error">Pollar is not configured in this environment.</p>
                   )}
                 </div>
+              )}
+              {pollar.ready && !pollar.solanaWallet && (
+                <p className="form-note">
+                  Pollar is linked, but wallet creation looks disabled. You can still publish
+                  to Explore; for payments, set Wallet creation to <strong>On demand</strong> in
+                  Pollar → Wallets → Settings (and enable Solana).
+                </p>
               )}
               <p className="form-note">
                 Drafts stay on your dashboard until you publish. You can stop anytime and continue later.

@@ -137,6 +137,36 @@ def test_pollar_listing_publish_appears_on_explore(environment) -> None:
     assert me["wallet_address"] == wallet
 
 
+def test_listing_publish_without_pollar_wallet(environment) -> None:
+    _, client, _ = environment
+    account = client.post(
+        "/auth/register",
+        json={
+            "email": "nowallet@example.com",
+            "password": "correct-horse-42",
+            "username": "NoWallet",
+        },
+    ).json()
+    headers = {"Authorization": "Bearer " + account["access_token"]}
+    created = client.post(
+        "/projects/listings",
+        headers=headers,
+        json={
+            "name": "No Wallet Yet",
+            "description": "Publish even when Pollar provisioning is disabled.",
+            "funding_goal": "1500000000",
+            "funding_deadline": int(time.time()) + 40 * 86400,
+            "milestones": [{"title": "Demo", "description": ""}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["name"] == "No Wallet Yet"
+    assert body["creator_wallet"]
+    listed = client.get("/projects").json()["items"]
+    assert any(item["name"] == "No Wallet Yet" for item in listed)
+
+
 def test_project_draft_save_and_admin_overview(environment, monkeypatch) -> None:
     _, client, _ = environment
     account = client.post(

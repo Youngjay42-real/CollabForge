@@ -742,20 +742,29 @@ def create_app(
             "Choose a funding deadline within the next year.",
         )
         wallet = body.creator_wallet
-        taken = db.scalar(select(User).where(User.wallet_address == wallet))
-        require(
-            taken is None or taken.id == user.id,
-            "WALLET_IN_USE",
-            "This payment wallet is already linked to another account.",
-            409,
-        )
-        require(
-            user.wallet_address in {None, wallet},
-            "WALLET_ALREADY_LINKED",
-            "This account already has a different wallet.",
-            409,
-        )
-        user.wallet_address = wallet
+        if wallet:
+            taken = db.scalar(select(User).where(User.wallet_address == wallet))
+            require(
+                taken is None or taken.id == user.id,
+                "WALLET_IN_USE",
+                "This payment wallet is already linked to another account.",
+                409,
+            )
+            require(
+                user.wallet_address in {None, wallet},
+                "WALLET_ALREADY_LINKED",
+                "This account already has a different wallet.",
+                409,
+            )
+            user.wallet_address = wallet
+        else:
+            wallet = user.wallet_address or str(
+                Keypair.from_seed(
+                    sha256(f"collabforge:creator:{user.id}".encode()).digest()[:32]
+                ).pubkey()
+            )
+            if user.wallet_address is None:
+                user.wallet_address = wallet
         seed = sha256(f"collabforge:listing:{user.id}:{body.name}:{uid()}".encode()).digest()
         onchain = str(Keypair.from_seed(seed[:32]).pubkey())
         mint = str(Keypair.from_seed(sha256(f"mint:{onchain}".encode()).digest()[:32]).pubkey())

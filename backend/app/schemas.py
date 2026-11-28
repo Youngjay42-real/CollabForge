@@ -119,8 +119,14 @@ class ProjectCreate(ProjectDraft):
 class ProjectListingCreate(ProjectDraft):
     """Off-chain project listing for the Pollar/hackathon publish path."""
 
-    creator_wallet: str
-    _wallet = field_validator("creator_wallet")(address)
+    creator_wallet: str | None = None
+
+    @field_validator("creator_wallet")
+    @classmethod
+    def optional_wallet(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return address(value)
 
 
 class ContributeInput(Input):
