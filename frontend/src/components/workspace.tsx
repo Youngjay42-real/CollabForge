@@ -957,6 +957,8 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
     notify(null);
     try {
       if (DEMO) throw new Error("Demo mode is read-only.");
+      if (!pollar.ready)
+        throw new Error("Link Pollar payments before publishing a project.");
       const amount = parseSol(goal),
         fundingDeadline = Math.floor(
           new Date(deadline + "T23:59:59").getTime() / 1000,
@@ -969,7 +971,7 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
         throw new Error("Add a name, story, and at least one milestone title.");
       const token = await auth();
       setStep("Publishing…");
-      // Demo path: publish to Explore without Phantom/Pollar wallet provisioning.
+      // Pollar session is required; skip createWallet for the demo publish path.
       const created = await api<Project>(
         "/projects/listings",
         {
@@ -1011,8 +1013,8 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
         <span className="eyebrow">LET’S MAKE IT HAPPEN</span>
         <h1>{draftId ? "Continue your project." : "Bring your idea to life."}</h1>
         <p>
-          Save a draft anytime and come back later. Publish when the plan is ready —
-          no wallet required for this demo.
+          Save a draft anytime and come back later. Publish with Pollar when the
+          plan is ready — wallet setup is skipped for this demo.
         </p>
       </div>
       <div className="form-layout">
@@ -1150,10 +1152,22 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
             </button>
             <button
               className="button primary full"
-              disabled={busy || DEMO}
+              disabled={busy || DEMO || !pollar.ready}
             >
               {busy ? step || "Publishing…" : "Publish project"}
             </button>
+            {!pollar.ready && (
+              <div className="payment-inline">
+                <p>Link Pollar before publishing. Wallet creation is skipped for this demo.</p>
+                {pollar.configured ? (
+                  <button type="button" className="button secondary full" onClick={pollar.openLogin}>
+                    Link Pollar payments
+                  </button>
+                ) : (
+                  <p className="field-error">Pollar is not configured in this environment.</p>
+                )}
+              </div>
+            )}
             <p className="form-note">
               Drafts stay on your dashboard until you publish. You can stop anytime and continue later.
             </p>
