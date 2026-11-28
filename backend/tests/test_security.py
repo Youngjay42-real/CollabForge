@@ -81,6 +81,28 @@ def test_unmigrated_schema_blocks_startup(tmp_path) -> None:
             pass
 
 
+def test_empty_database_migrates_on_startup(tmp_path) -> None:
+    database = tmp_path / "empty.db"
+    settings = Settings(
+        database_url=f"sqlite:///{database}",
+        jwt_secret="test-secret-" * 5,
+        app_origin="http://localhost:3000",
+        cors_origins="http://localhost:3000",
+    )
+    app = create_app(settings, StubChain(settings))
+    with TestClient(app) as client:
+        created = client.post(
+            "/auth/register",
+            json={
+                "email": "neon@example.com",
+                "password": "correct-horse-42",
+                "username": "Neon",
+            },
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["user"]["email"] == "neon@example.com"
+
+
 def test_regular_account_registration_login_and_wallet_link(environment) -> None:
     _, client, _ = environment
     account = {

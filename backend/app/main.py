@@ -1,15 +1,19 @@
 from __future__ import annotations
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
+from alembic import command
+from alembic.config import Config
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, event, func, inspect, select, text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from . import auth
@@ -43,9 +47,34 @@ from .schemas import (
 )
 
 
+def apply_migrations(database_url: str) -> None:
+    """Create/upgrade schema for empty hosts such as a fresh Neon database."""
+    if ":memory:" in database_url:
+        return
+    root = Path(__file__).resolve().parents[1]
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "migrations"))
+    previous = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = database_url
+    try:
+        command.upgrade(config, "head")
+    finally:
+        if previous is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous
+
+
 def ensure_account_schema(engine: Any) -> None:
     """Fail fast when the DB predates email/password accounts."""
-    columns = {column["name"] for column in inspect(engine).get_columns("users")}
+    inspector = inspect(engine)
+    try:
+        columns = {column["name"] for column in inspector.get_columns("users")}
+    except NoSuchTableError as exc:
+        raise RuntimeError(
+            "Database has no users table. Run `alembic upgrade head` "
+            "(or redeploy so startup migrations can create the schema)."
+        ) from exc
     required = {"email", "password_hash"}
     missing = sorted(required - columns)
     if missing:
@@ -56,13 +85,19 @@ def ensure_account_schema(engine: Any) -> None:
         )
     nullable = {
         column["name"]: column["nullable"]
-        for column in inspect(engine).get_columns("users")
+        for column in inspector.get_columns("users")
     }
     if not nullable.get("wallet_address", False):
         raise RuntimeError(
             "users.wallet_address must be nullable for email accounts. "
             "Run `alembic upgrade head` before starting the API."
         )
+
+
+def prepare_database(engine: Any, database_url: str) -> None:
+    if not inspect(engine).has_table("users"):
+        apply_migrations(database_url)
+    ensure_account_schema(engine)
 
 
 def contribution_view(item: Contribution) -> dict[str, Any]:
@@ -284,7 +319,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         settings.validate()
-        ensure_account_schema(engine)
+        prepare_database(engine, settings.database_url)
         yield
         gateway.close()
         limiter.close()
