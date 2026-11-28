@@ -1,6 +1,6 @@
 # CollabForge
 
-Solana-native project funding, sequential milestone escrow, and contribution-weighted equity tokens. A custom Rust/Anchor program holds SOL and enforces payouts and token issuance; FastAPI provides normal email/password accounts and stores verified project activity; Next.js provides the collaboration interface. Pollar is a payments integration used only when a user funds/sponsors a project; account creation, dashboard, profile, and project posting do not require it. Anchor project actions require a connected Solana wallet.
+Solana-native project funding, sequential milestone escrow, and contribution-weighted equity tokens. A custom Rust/Anchor program holds SOL and enforces payouts and token issuance; FastAPI provides normal email/password accounts and stores verified project activity; Next.js provides the collaboration interface. The hackathon demo uses **Pollar** as the Solana payments layer for funding (browser wallets like Phantom are optional). Account creation unlocks the dashboard and collaboration UI; Pollar is required to fund projects.
 
 **Deployment status: release candidate validated locally; GitHub, devnet, and Render rollout are in progress.** The program address below comes from the checked-in deployment keypair and has passed local-validator integration tests, but it is not a verified devnet deployment until the linked rollout is complete.
 

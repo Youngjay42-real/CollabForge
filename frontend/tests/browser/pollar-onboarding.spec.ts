@@ -13,6 +13,8 @@ test("project creation offers normal account registration without Pollar", async
     page.getByRole("dialog", { name: "Create your account." }),
   ).toBeVisible();
   await expect(page.getByLabel("Email")).toBeVisible();
-  await expect(page.getByText("Create an account to access your dashboard, profile, and collaboration tools.")).toBeVisible();
-  await expect(page.getByText(/Pollar/i)).toHaveCount(0);
+  await expect(
+    page.getByText(/Create an account for the dashboard and projects/i),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog").getByText(/Pollar/i)).toBeVisible();
 });

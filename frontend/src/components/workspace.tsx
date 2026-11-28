@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { PublicKey, type Transaction } from "@solana/web3.js";
 import {
   Plus,
@@ -265,7 +264,7 @@ function AccountDialog({ close }: { close: () => void }) {
         <button className="icon-button account-modal-close" aria-label="Close account form" onClick={close}><X size={20} /></button>
         <span className="eyebrow">YOUR COLLABFORGE ACCOUNT</span>
         <h2 id="account-title">{mode === "register" ? "Create your account." : "Welcome back."}</h2>
-        <p>Create an account to access your dashboard, profile, and collaboration tools.</p>
+        <p>Create an account for the dashboard and projects. Funding uses Pollar — no Phantom connect required.</p>
         <form onSubmit={submit}>
           {mode === "register" && <label>Username<input required maxLength={80} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" /></label>}
           <label>Email<input required type="email" maxLength={320} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
@@ -281,20 +280,16 @@ function AccountDialog({ close }: { close: () => void }) {
   );
 }
 
-function AccountWalletStep({ step, onCreateAccount }: { step: "account" | "wallet"; onCreateAccount: () => void }) {
-  const content = step === "account"
-    ? { title: "Create your CollabForge account.", description: "Sign up with your email and password. You can connect a Solana wallet afterward." }
-    : { title: "Your account is ready.", description: "Connect a Solana wallet to sign project transactions and use on-chain features." };
+function AccountWalletStep({ onCreateAccount }: { onCreateAccount: () => void }) {
   return (
     <div className="panel account-gate" role="status">
       <span className="eyebrow">ONE STEP BEFORE YOU BUILD</span>
-      <h2>{content.title}</h2>
-      <p>{content.description}</p>
-      {step === "account" ? (
-        <button type="button" className="button primary" onClick={onCreateAccount}>Create account</button>
-      ) : (
-        <WalletMultiButton />
-      )}
+      <h2>Create your CollabForge account.</h2>
+      <p>
+        Sign up with email and password. Phantom and other browser wallets are optional —
+        Pollar handles Solana payments for this demo.
+      </p>
+      <button type="button" className="button primary" onClick={onCreateAccount}>Create account</button>
     </div>
   );
 }
@@ -303,9 +298,12 @@ function PaymentAccess() {
   const pollar = usePollarAccount();
   return (
     <div className="panel account-gate payment-gate" role="status">
-      <span className="eyebrow">POLLAR SOLANA PAYMENTS</span>
-      <h2>Connect payments to fund this project.</h2>
-      <p>Pollar is the payment layer for funding. Link it when you are ready to contribute SOL.</p>
+      <span className="eyebrow">POLLAR PAYMENTS</span>
+      <h2>Link Pollar to fund this project.</h2>
+      <p>
+        Pollar is the Solana payment layer for this hackathon demo. Browser wallets like
+        Phantom are not required to back a project.
+      </p>
       {!pollar.configured ? (
         <p className="field-error">Payments are temporarily unavailable because the Pollar key is not configured.</p>
       ) : (
@@ -317,7 +315,29 @@ function PaymentAccess() {
   );
 }
 
-function ProjectAccessPage({ step, onCreateAccount }: { step: "account" | "wallet"; onCreateAccount: () => void }) {
+function PollarHeaderControl() {
+  const pollar = usePollarAccount();
+  if (!pollar.configured) return null;
+  if (!pollar.ready) {
+    return (
+      <button
+        type="button"
+        className="header-create-account"
+        disabled={pollar.configStatus === "loading"}
+        onClick={pollar.openLogin}
+      >
+        {pollar.configStatus === "loading" ? "Opening Pollar…" : "Link Pollar"}
+      </button>
+    );
+  }
+  return (
+    <button type="button" className="header-create-account" onClick={pollar.openWalletBalance}>
+      Pollar {pollar.solanaWallet ? shortAddress(pollar.solanaWallet) : "payments"}
+    </button>
+  );
+}
+
+function ProjectAccessPage({ onCreateAccount }: { onCreateAccount: () => void }) {
   return (
     <section className="page-shell narrow">
       <Link className="back-link" href="/">
@@ -326,12 +346,9 @@ function ProjectAccessPage({ step, onCreateAccount }: { step: "account" | "walle
       <div className="page-intro">
         <span className="eyebrow">LET’S MAKE IT HAPPEN</span>
         <h1>Bring your idea to life.</h1>
-        <p>First create your account, then connect a Solana wallet.</p>
+        <p>Create your CollabForge account to start. Payments use Pollar — no Phantom connect required.</p>
       </div>
-      <AccountWalletStep
-        step={step}
-        onCreateAccount={onCreateAccount}
-      />
+      <AccountWalletStep onCreateAccount={onCreateAccount} />
     </section>
   );
 }
@@ -353,8 +370,8 @@ export default function Workspace() {
       );
     if (!account.token || !account.user)
       throw new Error("Sign in to your CollabForge account before continuing.");
-    if (!wallet.publicKey || !wallet.signMessage)
-      throw new Error("Connect a wallet that supports message signing.");
+    // Hackathon demo: email session is enough. Optionally link a browser wallet if one is already connected.
+    if (!wallet.publicKey || !wallet.signMessage) return account.token;
     const who = wallet.publicKey.toBase58();
     if (account.user.wallet_address === who) return account.token;
     const challenge = await api<{ challenge_id: string; message: string }>(
@@ -467,6 +484,7 @@ export default function Workspace() {
           {!DEMO &&
             (account.user ? (
               <>
+                <PollarHeaderControl />
                 <button
                   type="button"
                   className="header-create-account"
@@ -474,7 +492,6 @@ export default function Workspace() {
                 >
                   Sign out
                 </button>
-                <WalletMultiButton />
               </>
             ) : (
               <button
@@ -830,8 +847,9 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
   const wallet = useWallet(),
     { connection } = useConnection(),
     account = useAccount(),
+    pollar = usePollarAccount(),
     router = useRouter(),
-    who = wallet.publicKey?.toBase58() || "";
+    who = wallet.publicKey?.toBase58() || pollar.solanaWallet || "pollar";
   const [name, setName] = useState(""),
     [description, setDescription] = useState(""),
     [goal, setGoal] = useState(""),
@@ -850,10 +868,18 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
     setBusy(true);
     notify(null);
     try {
-      if (DEMO || !wallet.publicKey || !wallet.signTransaction)
-        throw new Error(
-          "Connect your wallet in live mode to create a project.",
-        );
+      if (!pollar.ready)
+        throw new Error("Link Pollar payments before publishing a project.");
+      if (DEMO)
+        throw new Error("Demo mode is read-only.");
+      if (!wallet.publicKey || !wallet.signTransaction) {
+        notify({
+          kind: "success",
+          text: "Pollar is linked. For this hackathon demo, fund projects with Pollar from any project page — browser wallets are optional.",
+        });
+        router.push("/");
+        return;
+      }
       setStep("Verify your wallet…");
       const token = await auth();
       let submitted = pending;
@@ -921,9 +947,19 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
     }
   }
   if (!DEMO && !account.user)
-    return <ProjectAccessPage step="account" onCreateAccount={onCreateAccount} />;
-  if (!DEMO && !wallet.connected)
-    return <ProjectAccessPage step="wallet" onCreateAccount={onCreateAccount} />;
+    return <ProjectAccessPage onCreateAccount={onCreateAccount} />;
+  if (!DEMO && !pollar.ready)
+    return (
+      <section className="page-shell narrow">
+        <Link className="back-link" href="/">Back to Explore</Link>
+        <div className="page-intro">
+          <span className="eyebrow">POLLAR PAYMENTS</span>
+          <h1>Link Pollar to publish.</h1>
+          <p>This hackathon demo uses Pollar for Solana payments. Browser wallets are optional.</p>
+        </div>
+        <PaymentAccess />
+      </section>
+    );
   return (
     <section className="page-shell">
       <Link className="back-link" href="/">
@@ -1066,14 +1102,16 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
             <>
               <button
                 className="button primary full"
-                disabled={busy || DEMO || !wallet.connected}
+                disabled={busy || DEMO || !pollar.ready}
               >
-                {busy ? step : "Create project"}
+                {busy ? step : wallet.connected ? "Create project" : "Continue with Pollar"}
               </button>
               <p className="form-note">
                 {DEMO
                   ? "Read-only demo. Transactions are disabled."
-                  : `Your wallet pays account rent and transaction fees on ${NETWORK}. Funding is contributed separately.`}
+                  : wallet.connected
+                    ? `Your wallet pays account rent and transaction fees on ${NETWORK}. Funding uses Pollar.`
+                    : "Hackathon demo: Pollar handles Solana payments. Browser wallets like Phantom are optional."}
               </p>
             </>
           )}
@@ -1192,6 +1230,26 @@ function ProjectDetail({
     }, 15000);
     return () => clearInterval(timer);
   }, [load]);
+  async function fundWithPollar() {
+    if (!pollar.ready) {
+      notify({ kind: "error", text: "Link Pollar payments before funding this project." });
+      return;
+    }
+    setBusy(true);
+    notify(null);
+    try {
+      if (!pollar.solanaWallet) await pollar.createWallet();
+      pollar.openSend();
+      notify({
+        kind: "success",
+        text: "Complete the transfer in Pollar to fund this project with SOL.",
+      });
+    } catch (e) {
+      notify({ kind: "error", text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
   async function transact(operation: Operation, index?: number) {
     if (!p) return;
     setBusy(true);
@@ -1199,8 +1257,12 @@ function ProjectDetail({
     try {
       if (operation === "contribute" && !pollar.ready)
         throw new Error("Link Pollar payments before funding this project.");
+      if (operation === "contribute" && (!wallet.publicKey || !wallet.signTransaction)) {
+        await fundWithPollar();
+        return;
+      }
       if (DEMO || !wallet.publicKey || !wallet.signTransaction)
-        throw new Error("Connect your wallet in live mode to continue.");
+        throw new Error("This on-chain action needs a signing wallet. Funding can use Pollar instead.");
       const token = await auth();
       let submitted = pending;
       if (!submitted) {
@@ -1582,7 +1644,7 @@ function ProjectDetail({
                 {open && !account.user ? (
                   <div className="payment-inline">
                     <h3>Create an account to fund this project.</h3>
-                    <p>Your dashboard, profile, and projects stay available without connecting Pollar.</p>
+                    <p>Dashboard and posting stay available. Funding uses Pollar — no Phantom required.</p>
                     <button type="button" className="button primary full" onClick={onCreateAccount}>Create account</button>
                   </div>
                 ) : open && !pollar.ready ? (
@@ -1591,14 +1653,15 @@ function ProjectDetail({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      void transact("contribute");
+                      if (wallet.connected) void transact("contribute");
+                      else void fundWithPollar();
                     }}
                   >
                     <label>
                       Your contribution
                       <div className="amount-field">
                         <input
-                          required
+                          required={wallet.connected}
                           inputMode="decimal"
                           aria-label="Contribution in SOL"
                           placeholder="0.00"
@@ -1627,11 +1690,15 @@ function ProjectDetail({
                     </div>
                     <button
                       className="button primary full"
-                      disabled={DEMO || busy || !wallet.connected}
+                      disabled={DEMO || busy || !pollar.ready}
                     >
                       {busy
-                        ? "Review transaction in wallet…"
-                        : "Back this project"}
+                        ? wallet.connected
+                          ? "Review transaction in wallet…"
+                          : "Opening Pollar…"
+                        : wallet.connected
+                          ? "Back this project"
+                          : "Fund with Pollar"}
                     </button>
                   </form>
                 ) : (
@@ -1764,7 +1831,7 @@ function DashboardPage({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
         </Link>
       </div>
       {!DEMO && !account.user ? (
-        <AccountWalletStep step="account" onCreateAccount={onCreateAccount} />
+        <AccountWalletStep onCreateAccount={onCreateAccount} />
       ) : !DEMO && !data ? (
         busy ? <Loading /> : <Empty title="We couldn’t load your dashboard."><button className="button primary" onClick={() => void load()}>Try again</button></Empty>
       ) : (
@@ -1913,11 +1980,11 @@ function PollarWalletPanel({ notify }: { notify: Notify }) {
   return (
     <div className="panel pollar-wallet-panel">
       <div>
-        <span className="eyebrow">PAYMENT SETTINGS</span>
+        <span className="eyebrow">HACKATHON PAYMENTS</span>
         <h2>Pollar payments</h2>
         <p>
-          Link Pollar only when you want to fund a project or move SOL/stablecoins.
-          Account access, the dashboard, and posting projects do not require it.
+          Pollar is the Solana payment layer for this demo. Link it to fund projects
+          and move SOL — Phantom and other browser wallets are optional.
         </p>
       </div>
       {!pollar.configured ? (
@@ -2033,7 +2100,7 @@ function Profile({
         <p>Help future collaborators put a person to the possibilities.</p>
       </div>
       {!DEMO && !user ? (
-        <AccountWalletStep step="account" onCreateAccount={onCreateAccount} />
+        <AccountWalletStep onCreateAccount={onCreateAccount} />
       ) : (
         <>
           <div className="panel profile-panel">
