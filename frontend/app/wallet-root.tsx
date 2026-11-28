@@ -9,6 +9,7 @@ import { PhantomWalletAdapter } from "@solana/wallet-adapter-phantom";
 import { SolflareWalletAdapter } from "@solana/wallet-adapter-solflare";
 import { RPC_URL } from "@/lib/chain";
 import { PollarAccountProvider } from "@/lib/pollar-account";
+import { AccountProvider } from "@/lib/account";
 export default function WalletRoot({
   children,
 }: {
@@ -22,7 +23,9 @@ export default function WalletRoot({
     <ConnectionProvider endpoint={RPC_URL} config={{ commitment: "confirmed" }}>
       <WalletProvider wallets={wallets}>
         <WalletModalProvider>
-          <PollarAccountProvider>{children}</PollarAccountProvider>
+          <AccountProvider>
+            <PollarAccountProvider>{children}</PollarAccountProvider>
+          </AccountProvider>
         </WalletModalProvider>
       </WalletProvider>
     </ConnectionProvider>

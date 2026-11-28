@@ -61,6 +61,7 @@ import {
   type Milestone,
 } from "@/lib/domain";
 import { usePollarAccount } from "@/lib/pollar-account";
+import { useAccount } from "@/lib/account";
 
 type Notice = { kind: "success" | "error"; text: string; signature?: string };
 type Auth = () => Promise<string>;
@@ -236,73 +237,61 @@ function RecoveryPanel({
   );
 }
 
-function AccountWalletStep({
-  step,
-  onCreateAccount,
-  onRetryConfig,
-}: {
-  step: "configuration" | "account" | "wallet";
-  onCreateAccount: () => void;
-  onRetryConfig: () => void;
-}) {
-  const pollar = usePollarAccount();
-  const content =
-    step === "configuration"
-      ? {
-          title: "Account setup is not ready.",
-          description: pollar.configured
-            ? "Pollar could not load this app’s configuration. Check the publishable key and enabled chains in the Pollar dashboard."
-            : "Add a Pollar publishable key and enable Solana in the Pollar dashboard before creating an account.",
-        }
-      : step === "account"
-        ? {
-            title: pollar.authenticated
-              ? "Verifying your account."
-              : "Create your CollabForge account.",
-            description: pollar.authenticated
-              ? "Pollar is finishing account verification. Your Solana wallet will be available to connect next."
-              : "Verify your email with Pollar first. You can connect a Solana wallet after your account is ready.",
-          }
-        : {
-            title: "Your account is ready.",
-            description:
-              "Connect a Solana wallet to create this project and sign its Anchor transactions.",
-          };
+function AccountDialog({ close }: { close: () => void }) {
+  const account = useAccount();
+  const [mode, setMode] = useState<"register" | "login">("register");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [username, setUsername] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      if (mode === "register") await account.register(email, password, username);
+      else await account.login(email, password);
+      close();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="account-modal-backdrop" role="presentation" onMouseDown={close}>
+      <div className="panel account-modal" role="dialog" aria-modal="true" aria-labelledby="account-title" onMouseDown={(e) => e.stopPropagation()}>
+        <button className="icon-button account-modal-close" aria-label="Close account form" onClick={close}><X size={20} /></button>
+        <span className="eyebrow">YOUR COLLABFORGE ACCOUNT</span>
+        <h2 id="account-title">{mode === "register" ? "Create your account." : "Welcome back."}</h2>
+        <p>Pollar is only used when you choose to make Solana payments.</p>
+        <form onSubmit={submit}>
+          {mode === "register" && <label>Username<input required maxLength={80} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" /></label>}
+          <label>Email<input required type="email" maxLength={320} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
+          <label>Password<input required type="password" minLength={8} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "register" ? "new-password" : "current-password"} /></label>
+          {error && <p className="field-error" role="alert">{error}</p>}
+          <button className="button primary" disabled={busy}>{busy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}</button>
+        </form>
+        <button className="text-link account-mode" type="button" onClick={() => { setMode(mode === "register" ? "login" : "register"); setError(""); }}>
+          {mode === "register" ? "Already have an account? Sign in" : "Need an account? Create one"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AccountWalletStep({ step, onCreateAccount }: { step: "account" | "wallet"; onCreateAccount: () => void }) {
+  const content = step === "account"
+    ? { title: "Create your CollabForge account.", description: "Sign up with your email and password. You can connect a Solana wallet afterward." }
+    : { title: "Your account is ready.", description: "Connect a Solana wallet to sign project transactions and use on-chain features." };
   return (
     <div className="panel account-gate" role="status">
       <span className="eyebrow">ONE STEP BEFORE YOU BUILD</span>
       <h2>{content.title}</h2>
       <p>{content.description}</p>
-      {step === "configuration" ? (
-        pollar.configStatus === "error" ? (
-          <button
-            type="button"
-            className="button secondary"
-            onClick={onRetryConfig}
-          >
-            Retry Pollar setup
-          </button>
-        ) : (
-          <p className="form-note">
-            Configure the key in <code>.env.local</code>, then restart the
-            frontend.
-          </p>
-        )
-      ) : step === "account" ? (
-        <button
-          type="button"
-          className="button primary"
-          disabled={
-            pollar.configStatus !== "ready" || pollar.authenticated
-          }
-          onClick={onCreateAccount}
-        >
-          {pollar.authenticated
-            ? "Verifying account…"
-            : pollar.configStatus === "ready"
-              ? "Create account with Pollar"
-              : "Opening Pollar…"}
-        </button>
+      {step === "account" ? (
+        <button type="button" className="button primary" onClick={onCreateAccount}>Create account</button>
       ) : (
         <WalletMultiButton />
       )}
@@ -310,12 +299,7 @@ function AccountWalletStep({
   );
 }
 
-function ProjectAccessPage({
-  step,
-}: {
-  step: "configuration" | "account" | "wallet";
-}) {
-  const pollar = usePollarAccount();
+function ProjectAccessPage({ step, onCreateAccount }: { step: "account" | "wallet"; onCreateAccount: () => void }) {
   return (
     <section className="page-shell narrow">
       <Link className="back-link" href="/">
@@ -328,8 +312,7 @@ function ProjectAccessPage({
       </div>
       <AccountWalletStep
         step={step}
-        onCreateAccount={pollar.openLogin}
-        onRetryConfig={pollar.retryConfig}
+        onCreateAccount={onCreateAccount}
       />
     </section>
   );
@@ -338,41 +321,24 @@ function ProjectAccessPage({
 export default function Workspace() {
   const path = usePathname(),
     wallet = useWallet(),
-    pollar = usePollarAccount(),
+    account = useAccount(),
     address = wallet.publicKey?.toBase58() || "";
   useScrollReveal(path);
   const currentWallet = useRef(address);
   currentWallet.current = address;
-  const token = useRef<{
-    wallet: string;
-    value: string;
-    expires: number;
-  } | null>(null);
-  const [user, setUser] = useState<User | null>(null),
-    [notice, setNotice] = useState<Notice | null>(null);
-  useEffect(() => {
-    token.current = null;
-    setUser(null);
-    setNotice(null);
-  }, [address]);
-  useEffect(() => {
-    if (!pollar.ready) {
-      token.current = null;
-      setUser(null);
-    }
-  }, [pollar.ready]);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
   const authenticate: Auth = useCallback(async () => {
     if (DEMO)
       throw new Error(
         "Demo mode is read-only. Disable it to connect the live platform.",
       );
-    if (!pollar.ready)
-      throw new Error("Create your CollabForge account before continuing.");
+    if (!account.token || !account.user)
+      throw new Error("Sign in to your CollabForge account before continuing.");
     if (!wallet.publicKey || !wallet.signMessage)
       throw new Error("Connect a wallet that supports message signing.");
     const who = wallet.publicKey.toBase58();
-    if (token.current?.wallet === who && token.current.expires > Date.now())
-      return token.current.value;
+    if (account.user.wallet_address === who) return account.token;
     const challenge = await api<{ challenge_id: string; message: string }>(
       "/auth/challenge",
       { method: "POST", body: JSON.stringify({ wallet_address: who }) },
@@ -397,23 +363,22 @@ export default function Workspace() {
       access_token: string;
       expires_in: number;
       user: User;
-    }>("/auth/verify", {
-      method: "POST",
-      body: JSON.stringify({
-        challenge_id: challenge.challenge_id,
-        signature: bs58.encode(signature),
-      }),
-    });
+    }>(
+      "/auth/verify",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          challenge_id: challenge.challenge_id,
+          signature: bs58.encode(signature),
+        }),
+      },
+      account.token,
+    );
     if (currentWallet.current !== who)
       throw new Error("Wallet changed. Sign in again.");
-    token.current = {
-      wallet: who,
-      value: result.access_token,
-      expires: Date.now() + (result.expires_in - 30) * 1000,
-    };
-    setUser(result.user);
+    account.applySession(result);
     return result.access_token;
-  }, [pollar.ready, wallet.publicKey, wallet.signMessage]);
+  }, [account, wallet.publicKey, wallet.signMessage]);
   async function signOut() {
     let disconnectError: unknown;
     try {
@@ -421,7 +386,7 @@ export default function Workspace() {
     } catch (e) {
       disconnectError = e;
     }
-    pollar.logout();
+    account.logout();
     if (disconnectError)
       setNotice({ kind: "error", text: errorMessage(disconnectError) });
   }
@@ -482,7 +447,7 @@ export default function Workspace() {
           </span>
           <ThemeToggle />
           {!DEMO &&
-            (pollar.ready ? (
+            (account.user ? (
               <>
                 <button
                   type="button"
@@ -497,20 +462,15 @@ export default function Workspace() {
               <button
                 type="button"
                 className="header-create-account"
-                disabled={
-                  !pollar.configured || pollar.configStatus !== "ready"
-                }
-                onClick={pollar.openLogin}
+                disabled={account.loading}
+                onClick={() => setAccountOpen(true)}
               >
-                {!pollar.configured
-                  ? "Account setup required"
-                  : pollar.authenticated
-                    ? "Verifying account…"
-                    : "Create account"}
+                {account.loading ? "Loading account…" : "Create account"}
               </button>
             ))}
         </div>
       </header>
+      {accountOpen && <AccountDialog close={() => setAccountOpen(false)} />}
       <main id="main">
         {notice && (
           <div
@@ -540,7 +500,7 @@ export default function Workspace() {
         )}
         {page === "explore" && <Explore />}
         {page === "create" && (
-          <CreateProject auth={authenticate} notify={setNotice} />
+          <CreateProject auth={authenticate} notify={setNotice} onCreateAccount={() => setAccountOpen(true)} />
         )}
         {page === "detail" && (
           <ProjectDetail
@@ -551,14 +511,14 @@ export default function Workspace() {
           />
         )}
         {page === "dashboard" && (
-          <DashboardPage key={address} auth={authenticate} notify={setNotice} />
+          <DashboardPage key={address} auth={authenticate} notify={setNotice} onCreateAccount={() => setAccountOpen(true)} />
         )}
         {page === "profile" && (
           <Profile
-            user={user}
-            setUser={setUser}
-            auth={authenticate}
+            user={account.user}
+            setUser={account.setUser}
             notify={setNotice}
+            onCreateAccount={() => setAccountOpen(true)}
           />
         )}
         {page === "missing" && (
@@ -847,10 +807,10 @@ function Explore() {
   );
 }
 
-function CreateProject({ auth, notify }: { auth: Auth; notify: Notify }) {
+function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: Notify; onCreateAccount: () => void }) {
   const wallet = useWallet(),
     { connection } = useConnection(),
-    pollar = usePollarAccount(),
+    account = useAccount(),
     router = useRouter(),
     who = wallet.publicKey?.toBase58() || "";
   const [name, setName] = useState(""),
@@ -941,14 +901,10 @@ function CreateProject({ auth, notify }: { auth: Auth; notify: Notify }) {
       setStep("");
     }
   }
-  if (!DEMO && !pollar.configured)
-    return <ProjectAccessPage step="configuration" />;
-  if (!DEMO && pollar.configStatus === "error")
-    return <ProjectAccessPage step="configuration" />;
-  if (!DEMO && !pollar.ready)
-    return <ProjectAccessPage step="account" />;
+  if (!DEMO && !account.user)
+    return <ProjectAccessPage step="account" onCreateAccount={onCreateAccount} />;
   if (!DEMO && !wallet.connected)
-    return <ProjectAccessPage step="wallet" />;
+    return <ProjectAccessPage step="wallet" onCreateAccount={onCreateAccount} />;
   return (
     <section className="page-shell">
       <Link className="back-link" href="/">
@@ -1722,9 +1678,9 @@ function ProjectDetail({
   );
 }
 
-function DashboardPage({ auth, notify }: { auth: Auth; notify: Notify }) {
+function DashboardPage({ auth, notify, onCreateAccount }: { auth: Auth; notify: Notify; onCreateAccount: () => void }) {
   const wallet = useWallet(),
-    pollar = usePollarAccount(),
+    account = useAccount(),
     [data, setData] = useState<Dashboard | null>(null),
     [busy, setBusy] = useState(false);
   async function load() {
@@ -1771,22 +1727,10 @@ function DashboardPage({ auth, notify }: { auth: Auth; notify: Notify }) {
           New project
         </Link>
       </div>
-      {!DEMO && !pollar.ready ? (
-        <AccountWalletStep
-          step={
-            !pollar.configured || pollar.configStatus === "error"
-              ? "configuration"
-              : "account"
-          }
-          onCreateAccount={pollar.openLogin}
-          onRetryConfig={pollar.retryConfig}
-        />
+      {!DEMO && !account.user ? (
+        <AccountWalletStep step="account" onCreateAccount={onCreateAccount} />
       ) : !DEMO && !wallet.connected ? (
-        <AccountWalletStep
-          step="wallet"
-          onCreateAccount={pollar.openLogin}
-          onRetryConfig={pollar.retryConfig}
-        />
+        <AccountWalletStep step="wallet" onCreateAccount={onCreateAccount} />
       ) : !DEMO && !data ? (
         <Empty
           title={
@@ -1940,7 +1884,6 @@ function DashboardPage({ auth, notify }: { auth: Auth; notify: Notify }) {
 function PollarWalletPanel({ notify }: { notify: Notify }) {
   const pollar = usePollarAccount();
   const [busy, setBusy] = useState(false);
-  if (!pollar.configured || !pollar.ready) return null;
   async function createWallet() {
     setBusy(true);
     try {
@@ -1962,7 +1905,13 @@ function PollarWalletPanel({ notify }: { notify: Notify }) {
           Solana wallet.
         </p>
       </div>
-      {pollar.solanaWallet ? (
+      {!pollar.configured ? (
+        <p className="form-note">Pollar payments are not configured yet. Your CollabForge account and connected wallet still work normally.</p>
+      ) : !pollar.ready ? (
+        <button type="button" className="button secondary" disabled={pollar.configStatus === "loading"} onClick={pollar.openLogin}>
+          {pollar.configStatus === "loading" ? "Opening payments…" : "Open Pollar payments"}
+        </button>
+      ) : pollar.solanaWallet ? (
         <>
           <p className="mono pollar-address">
             Solana wallet: {shortAddress(pollar.solanaWallet)}
@@ -2014,16 +1963,17 @@ function PollarWalletPanel({ notify }: { notify: Notify }) {
 function Profile({
   user,
   setUser,
-  auth,
   notify,
+  onCreateAccount,
 }: {
   user: User | null;
   setUser: (u: User) => void;
-  auth: Auth;
   notify: Notify;
+  onCreateAccount: () => void;
 }) {
   const wallet = useWallet(),
     pollar = usePollarAccount(),
+    account = useAccount(),
     [name, setName] = useState(""),
     [bio, setBio] = useState(""),
     [avatar, setAvatar] = useState(""),
@@ -2040,7 +1990,8 @@ function Profile({
   async function load() {
     setBusy(true);
     try {
-      setUser(await api<User>("/users/me", {}, await auth()));
+      if (!account.token) throw new Error("Sign in to load your profile.");
+      setUser(await api<User>("/users/me", {}, account.token));
     } catch (e) {
       notify({ kind: "error", text: errorMessage(e) });
     } finally {
@@ -2061,7 +2012,7 @@ function Profile({
             avatar_url: avatar.trim() || null,
           }),
         },
-        await auth(),
+        account.token || undefined,
       );
       setUser(updated);
       notify({ kind: "success", text: "Your profile has been updated." });
@@ -2079,26 +2030,8 @@ function Profile({
         <p>Help future collaborators put a person to the possibilities.</p>
       </div>
       <PollarWalletPanel notify={notify} />
-      {!DEMO && (!pollar.configured || pollar.configStatus === "error") ? (
-        <AccountWalletStep
-          step="configuration"
-          onCreateAccount={pollar.openLogin}
-          onRetryConfig={pollar.retryConfig}
-        />
-      ) : !DEMO && !pollar.ready ? (
-        <AccountWalletStep
-          step="account"
-          onCreateAccount={pollar.openLogin}
-          onRetryConfig={pollar.retryConfig}
-        />
-      ) : !wallet.connected && !DEMO ? (
-        <Empty title="Let’s make an introduction.">
-          Your account is ready. Connect a Solana wallet to create and edit
-          your project profile.
-          <div className="profile-wallet-connect">
-            <WalletMultiButton />
-          </div>
-        </Empty>
+      {!DEMO && !user ? (
+        <AccountWalletStep step="account" onCreateAccount={onCreateAccount} />
       ) : (
         <div className="panel profile-panel">
           <div className="profile-cover">

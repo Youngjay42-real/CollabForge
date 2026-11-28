@@ -1,6 +1,6 @@
 # CollabForge
 
-Solana-native project funding, sequential milestone escrow, and contribution-weighted equity tokens. A custom Rust/Anchor program holds SOL and enforces payouts and token issuance; FastAPI stores wallet profiles and verified project activity; Next.js provides the collaboration interface. Pollar email OTP handles account onboarding and can provision a separate Solana wallet for direct transfers. Anchor project actions still require a connected Solana wallet.
+Solana-native project funding, sequential milestone escrow, and contribution-weighted equity tokens. A custom Rust/Anchor program holds SOL and enforces payouts and token issuance; FastAPI provides normal email/password accounts and stores verified project activity; Next.js provides the collaboration interface. Pollar is reserved for optional Solana payments. Anchor project actions require a connected Solana wallet.
 
 **Deployment status: release candidate validated locally; GitHub, devnet, and Render rollout are in progress.** The program address below comes from the checked-in deployment keypair and has passed local-validator integration tests, but it is not a verified devnet deployment until the linked rollout is complete.
 
@@ -61,7 +61,7 @@ After installing the backend and frontend dependencies below and running `anchor
 bash scripts/dev-local.sh
 ```
 
-Open `http://localhost:3000`. This starts the real program on a local validator, a migrated SQLite API, and the live frontend. Each run creates an empty, disposable chain and database in `.tmp/local-session.*`; logs stay there after shutdown. Account onboarding requires a Pollar Test-mode publishable key; without it, live actions remain gated. No deployment signer or production credentials are needed. Configure your wallet's custom RPC to `http://127.0.0.1:18899`, then fund its public address with the command printed by the script. Stop previous services on ports 3000, 8000, and 18899 first. Ctrl+C stops this script's services.
+Open `http://localhost:3000`. This starts the real program on a local validator, a migrated SQLite API, and the live frontend. Each run creates an empty, disposable chain and database in `.tmp/local-session.*`; logs stay there after shutdown. Create a CollabForge email/password account, then connect a wallet for on-chain actions. Pollar configuration is only required to test its optional payment wallet. No deployment signer or production credentials are needed. Configure your wallet's custom RPC to `http://127.0.0.1:18899`, then fund its public address with the command printed by the script. Stop previous services on ports 3000, 8000, and 18899 first. Ctrl+C stops this script's services.
 
 If another application uses port 8000, run `API_PORT=18000 bash scripts/dev-local.sh`. `WEB_PORT` can also be overridden. The launcher sets matching API URLs and authentication origins automatically.
 
@@ -108,7 +108,7 @@ npm ci
 npm run dev
 ```
 
-Set `NEXT_PUBLIC_PROGRAM_ID` to the same program as the API, `NEXT_PUBLIC_RPC_URL` to the matching cluster, `NEXT_PUBLIC_DEMO_MODE=false`, and `NEXT_PUBLIC_POLLAR_PUBLISHABLE_KEY` to a Pollar **Test mode** publishable key. In the Pollar dashboard, enable Solana and email OTP, and set wallet creation to **On demand**. Use Pollar email verification to create the account first; then connect Phantom or Solflare with a wallet on the same cluster as the app. Anchor project creation, contributions, claims, and milestone actions use that connected wallet. The separate Pollar wallet and its Send/Receive actions are for direct SOL/SPL transfers and do not fund project escrow.
+Set `NEXT_PUBLIC_PROGRAM_ID` to the same program as the API, `NEXT_PUBLIC_RPC_URL` to the matching cluster, and `NEXT_PUBLIC_DEMO_MODE=false`. Users register directly with CollabForge using email and password, then connect Phantom or Solflare when an on-chain action needs a signature. To enable optional payments, set `NEXT_PUBLIC_POLLAR_PUBLISHABLE_KEY` to a Pollar **Test mode** publishable key, enable Solana, and set wallet creation to **On demand**. The separate Pollar wallet and its Send/Receive actions are for direct SOL/SPL transfers and do not fund project escrow.
 
 Pollar Test mode uses Solana devnet. It is separate from the disposable local validator, so Pollar wallet transfers do not interact with projects on the local chain. Never expose a Pollar secret key in the frontend; this integration only needs the publishable key.
 
@@ -173,18 +173,18 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-To check that live project creation fails closed before Pollar is configured, run `POLLAR_ONBOARDING_E2E=true npm run test:browser` against the live frontend with `NEXT_PUBLIC_POLLAR_PUBLISHABLE_KEY` unset.
+To check that normal account creation remains available without Pollar configured, run `ACCOUNT_E2E=true npm run test:browser` against the live frontend.
 
 For an existing Chromium binary set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. Screenshots are written under `.tmp/`. If Chromium reports a Unix socket path length error, set `TMPDIR` to a short writable directory.
 
-With `scripts/dev-local.sh` running instead of the demo preview, run the live wallet browser test using a valid signed-in Pollar test session saved to Playwright storage state:
+With `scripts/dev-local.sh` running instead of the demo preview, run the live wallet browser test:
 
 ```bash
 cd frontend
-POLLAR_E2E_STORAGE_STATE=/path/to/pollar-test-state.json LOCAL_WALLET_E2E=true npm run test:browser
+LOCAL_WALLET_E2E=true npm run test:browser
 ```
 
-This uses a disposable Phantom-compatible test provider, signs real transactions with an ephemeral key held in the Node test process, and exercises project creation, funding, claiming, milestone completion, and reauthentication. The storage state must contain a valid Pollar account session; it is sensitive and should not be committed. It does not test the actual Phantom extension's approval UI. Set `PLAYWRIGHT_BASE_URL` if you changed `WEB_PORT`.
+This creates a disposable CollabForge account, uses a Phantom-compatible test provider, signs real transactions with an ephemeral key held in the Node test process, and exercises project creation, funding, claiming, milestone completion, and wallet linking. It does not test the actual Phantom extension's approval UI. Set `PLAYWRIGHT_BASE_URL` if you changed `WEB_PORT`.
 
 ## Deploy the program to devnet
 

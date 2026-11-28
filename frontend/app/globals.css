@@ -288,6 +288,59 @@ hr {
   color: var(--muted);
   line-height: 1.7;
 }
+.account-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(7 14 28 / 68%);
+  backdrop-filter: blur(8px);
+}
+.account-modal {
+  position: relative;
+  width: min(470px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 34px;
+}
+.account-modal h2 {
+  margin: 10px 0 8px;
+  font-family: var(--serif);
+  font-size: 30px;
+}
+.account-modal > p {
+  margin: 0 0 24px;
+  color: var(--muted);
+}
+.account-modal form {
+  display: grid;
+  gap: 16px;
+}
+.account-modal form label {
+  display: grid;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.account-modal form input {
+  width: 100%;
+}
+.account-modal-close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+}
+.account-mode {
+  margin-top: 20px;
+}
+.field-error {
+  margin: 0;
+  color: #c64c4c;
+  font-size: 13px;
+}
 .pollar-wallet-panel {
   display: grid;
   gap: 12px;

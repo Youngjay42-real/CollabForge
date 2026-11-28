@@ -1,4 +1,5 @@
 from typing import Annotated
+import re
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -33,6 +34,34 @@ class ChallengeInput(Input):
 class VerifyInput(Input):
     challenge_id: str = Field(min_length=36, max_length=36)
     signature: Signature
+
+
+def normalized_email(value: str) -> str:
+    value = value.strip().lower()
+    if len(value) > 320 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+        raise ValueError("Enter a valid email address.")
+    return value
+
+
+class RegisterInput(Input):
+    email: str
+    password: str = Field(min_length=8, max_length=128)
+    username: str = Field(min_length=1, max_length=80)
+    _email = field_validator("email")(normalized_email)
+
+    @field_validator("username")
+    @classmethod
+    def clean_username(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Username cannot be blank.")
+        return value
+
+
+class LoginInput(Input):
+    email: str
+    password: str = Field(min_length=1, max_length=128)
+    _email = field_validator("email")(normalized_email)
 
 
 class ProfileInput(Input):

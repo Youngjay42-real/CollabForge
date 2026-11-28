@@ -38,6 +38,52 @@ def signature(byte: int) -> str:
     return base58.b58encode(bytes([byte]) * 64).decode()
 
 
+def test_render_hostname_environment_is_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("AUTH_DOMAIN", "collabforge-web.onrender.com")
+    monkeypatch.setenv("CORS_ORIGINS", "collabforge-web.onrender.com")
+    settings = Settings.from_env()
+    assert settings.app_origin == "https://collabforge-web.onrender.com"
+    assert settings.cors_origins == "https://collabforge-web.onrender.com"
+
+
+def test_regular_account_registration_login_and_wallet_link(environment) -> None:
+    _, client, _ = environment
+    account = {
+        "email": "Builder@Example.com",
+        "password": "correct-horse-42",
+        "username": "Builder",
+    }
+    created = client.post("/auth/register", json=account)
+    assert created.status_code == 201, created.text
+    assert created.json()["user"]["email"] == "builder@example.com"
+    assert created.json()["user"]["wallet_address"] is None
+    duplicate = client.post("/auth/register", json=account)
+    assert duplicate.status_code == 409
+    assert client.post(
+        "/auth/login",
+        json={"email": account["email"], "password": "wrong"},
+    ).status_code == 401
+    logged_in = client.post(
+        "/auth/login",
+        json={"email": account["email"], "password": account["password"]},
+    )
+    token = logged_in.json()["access_token"]
+    key = SigningKey(bytes([29]) * 32)
+    wallet = base58.b58encode(bytes(key.verify_key)).decode()
+    challenge = client.post("/auth/challenge", json={"wallet_address": wallet}).json()
+    signed = base58.b58encode(
+        key.sign(challenge["message"].encode()).signature
+    ).decode()
+    linked = client.post(
+        "/auth/verify",
+        headers={"Authorization": "Bearer " + token},
+        json={"challenge_id": challenge["challenge_id"], "signature": signed},
+    )
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["user"]["wallet_address"] == wallet
+
+
 class StubChain(SolanaChain):
     def __init__(self, settings: Settings) -> None:
         super().__init__(settings)

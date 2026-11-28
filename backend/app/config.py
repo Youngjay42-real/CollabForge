@@ -8,6 +8,14 @@ from solders.pubkey import Pubkey
 PLACEHOLDER_PROGRAM = "Fg6PaFpoGXkYsidMpWxTWqkZgQfH9pJZ5Wj5GqZrmY5Z"
 
 
+def normalize_origin(value: str, production: bool) -> str:
+    """Accept Render's hostname variables as well as complete browser origins."""
+    origin = value.strip().rstrip("/")
+    if origin and "://" not in origin:
+        origin = f"{'https' if production else 'http'}://{origin}"
+    return origin
+
+
 @dataclass
 class Settings:
     database_url: str = "sqlite:///./collabforge.db"
@@ -24,22 +32,32 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         load_dotenv()
+        app_env = os.getenv("ENVIRONMENT", "development")
+        production = app_env == "production"
         database = os.getenv("DATABASE_URL", cls.database_url)
         if database.startswith("postgres://"):
             database = database.replace("postgres://", "postgresql+psycopg://", 1)
         elif database.startswith("postgresql://"):
             database = database.replace("postgresql://", "postgresql+psycopg://", 1)
+        cors_origins = ",".join(
+            normalize_origin(origin, production)
+            for origin in os.getenv("CORS_ORIGINS", cls.cors_origins).split(",")
+            if origin.strip()
+        )
+        app_origin = normalize_origin(os.getenv("AUTH_DOMAIN", ""), production)
+        if not app_origin and cors_origins:
+            app_origin = cors_origins.split(",", 1)[0]
         return cls(
             database_url=database,
             jwt_secret=os.getenv("JWT_SECRET", ""),
-            app_origin=os.getenv("AUTH_DOMAIN", cls.app_origin).rstrip("/"),
+            app_origin=app_origin or cls.app_origin,
             rpc_url=os.getenv("SOLANA_RPC_URL", cls.rpc_url),
             program_id=os.getenv("PROGRAM_ID", cls.program_id),
             network=os.getenv("SOLANA_NETWORK", "devnet"),
-            app_env=os.getenv("ENVIRONMENT", "development"),
+            app_env=app_env,
             redis_url=os.getenv("REDIS_URL", ""),
             jwt_minutes=int(os.getenv("JWT_MINUTES", "30")),
-            cors_origins=os.getenv("CORS_ORIGINS", cls.cors_origins),
+            cors_origins=cors_origins or cls.cors_origins,
         )
 
     @property

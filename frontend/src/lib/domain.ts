@@ -59,7 +59,8 @@ export interface Contribution {
 }
 export interface User {
   id: string;
-  wallet_address: string;
+  wallet_address: string | null;
+  email?: string | null;
   username?: string | null;
   bio?: string | null;
   avatar_url?: string | null;

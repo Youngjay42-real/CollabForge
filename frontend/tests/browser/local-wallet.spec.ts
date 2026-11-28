@@ -3,10 +3,6 @@ import { createPrivateKey, sign } from "node:crypto";
 import { Connection, Keypair } from "@solana/web3.js";
 
 test("live local wallet creates, funds, claims, and completes a project", async ({ page }) => {
-  test.skip(
-    !process.env.POLLAR_E2E_STORAGE_STATE,
-    "Set POLLAR_E2E_STORAGE_STATE to a valid signed-in Pollar test session.",
-  );
   test.setTimeout(180000);
   const connection = new Connection("http://127.0.0.1:18899", "confirmed");
   expect(await connection.getGenesisHash()).not.toBe("EtWTRABZaYq6iMfeYKouRu166VU2xqa1");
@@ -57,10 +53,14 @@ test("live local wallet creates, funds, claims, and completes a project", async 
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/create");
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await page.getByLabel("Username").fill("Browser Builder");
+  await page.getByLabel("Email").fill(`browser-${Date.now()}@example.com`);
+  await page.getByLabel("Password").fill("browser-test-password-42");
+  await page.getByRole("dialog").getByRole("button", { name: "Create account", exact: true }).click();
   await page.getByRole("button", { name: "Select Wallet" }).click();
   await page.getByRole("button", { name: /Phantom/ }).click();
   await page.goto("/profile");
-  await page.getByRole("button", { name: "Sign in with wallet" }).click();
   await expect(page.getByLabel("Username")).toBeVisible({ timeout: 30000 });
   await page.getByLabel("Username").fill("Browser Builder");
   await page.getByLabel("Your story").fill("Building projects with a local wallet.");
