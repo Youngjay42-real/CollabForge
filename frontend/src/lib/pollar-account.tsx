@@ -48,7 +48,8 @@ function PollarAccountBridge({ children }: { children: ReactNode }) {
   const pollar = usePollar();
   const solanaWallet =
     pollar.wallets.find((wallet) => wallet.chain === "SOLANA")?.address ?? null;
-  const ready = pollar.isAuthenticated && pollar.verified;
+  // Demo publish only needs a Pollar session — not email verification or a wallet.
+  const ready = pollar.isAuthenticated;
 
   return (
     <PollarAccountContext.Provider

@@ -953,12 +953,25 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
   }
   async function submit(event?: FormEvent) {
     event?.preventDefault();
-    setBusy(true);
     notify(null);
+    if (DEMO) {
+      notify({ kind: "error", text: "Demo mode is read-only." });
+      return;
+    }
+    if (!pollar.configured) {
+      notify({ kind: "error", text: "Pollar is not configured in this environment." });
+      return;
+    }
+    if (!pollar.ready) {
+      pollar.openLogin();
+      notify({
+        kind: "error",
+        text: "Link Pollar, then click Publish again. Wallet setup is skipped for this demo.",
+      });
+      return;
+    }
+    setBusy(true);
     try {
-      if (DEMO) throw new Error("Demo mode is read-only.");
-      if (!pollar.ready)
-        throw new Error("Link Pollar payments before publishing a project.");
       const amount = parseSol(goal),
         fundingDeadline = Math.floor(
           new Date(deadline + "T23:59:59").getTime() / 1000,
@@ -1152,21 +1165,18 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
             </button>
             <button
               className="button primary full"
-              disabled={busy || DEMO || !pollar.ready}
+              disabled={busy || DEMO}
             >
               {busy ? step || "Publishing…" : "Publish project"}
             </button>
-            {!pollar.ready && (
-              <div className="payment-inline">
-                <p>Link Pollar before publishing. Wallet creation is skipped for this demo.</p>
-                {pollar.configured ? (
-                  <button type="button" className="button secondary full" onClick={pollar.openLogin}>
-                    Link Pollar payments
-                  </button>
-                ) : (
-                  <p className="field-error">Pollar is not configured in this environment.</p>
-                )}
-              </div>
+            {!pollar.ready && pollar.configured && (
+              <p className="form-note">
+                First click opens Pollar login. After you link it, click Publish again —
+                no wallet setup for this demo.
+              </p>
+            )}
+            {!pollar.configured && (
+              <p className="field-error">Pollar is not configured in this environment.</p>
             )}
             <p className="form-note">
               Drafts stay on your dashboard until you publish. You can stop anytime and continue later.
