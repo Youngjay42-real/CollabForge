@@ -1,6 +1,5 @@
-const BASE = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
-).replace(/\/$/, "");
+const configured = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const BASE = (configured.includes("://") ? configured : `https://${configured}`).replace(/\/$/, "");
 export class ApiError extends Error {
   constructor(
     message: string,

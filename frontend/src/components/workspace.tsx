@@ -265,7 +265,7 @@ function AccountDialog({ close }: { close: () => void }) {
         <button className="icon-button account-modal-close" aria-label="Close account form" onClick={close}><X size={20} /></button>
         <span className="eyebrow">YOUR COLLABFORGE ACCOUNT</span>
         <h2 id="account-title">{mode === "register" ? "Create your account." : "Welcome back."}</h2>
-        <p>Pollar is only used when you choose to make Solana payments.</p>
+        <p>Create an account to access your dashboard, profile, and collaboration tools.</p>
         <form onSubmit={submit}>
           {mode === "register" && <label>Username<input required maxLength={80} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" /></label>}
           <label>Email<input required type="email" maxLength={320} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
@@ -294,6 +294,24 @@ function AccountWalletStep({ step, onCreateAccount }: { step: "account" | "walle
         <button type="button" className="button primary" onClick={onCreateAccount}>Create account</button>
       ) : (
         <WalletMultiButton />
+      )}
+    </div>
+  );
+}
+
+function PaymentAccess() {
+  const pollar = usePollarAccount();
+  return (
+    <div className="panel account-gate payment-gate" role="status">
+      <span className="eyebrow">POLLAR SOLANA PAYMENTS</span>
+      <h2>Connect payments to fund this project.</h2>
+      <p>Pollar is the payment layer for funding. Link it when you are ready to contribute SOL.</p>
+      {!pollar.configured ? (
+        <p className="field-error">Payments are temporarily unavailable because the Pollar key is not configured.</p>
+      ) : (
+        <button className="button primary" type="button" disabled={pollar.configStatus === "loading"} onClick={pollar.openLogin}>
+          {pollar.configStatus === "loading" ? "Opening Pollar…" : "Link Pollar payments"}
+        </button>
       )}
     </div>
   );
@@ -508,6 +526,7 @@ export default function Workspace() {
             id={detailId}
             auth={authenticate}
             notify={setNotice}
+            onCreateAccount={() => setAccountOpen(true)}
           />
         )}
         {page === "dashboard" && (
@@ -1116,13 +1135,17 @@ function ProjectDetail({
   id,
   auth,
   notify,
+  onCreateAccount,
 }: {
   id: string;
   auth: Auth;
   notify: Notify;
+  onCreateAccount: () => void;
 }) {
   const wallet = useWallet(),
     { connection } = useConnection(),
+    account = useAccount(),
+    pollar = usePollarAccount(),
     who = wallet.publicKey?.toBase58() || "";
   const [p, setProject] = useState<Project | null>(null),
     [loading, setLoading] = useState(true),
@@ -1174,6 +1197,8 @@ function ProjectDetail({
     setBusy(true);
     notify(null);
     try {
+      if (operation === "contribute" && !pollar.ready)
+        throw new Error("Link Pollar payments before funding this project.");
       if (DEMO || !wallet.publicKey || !wallet.signTransaction)
         throw new Error("Connect your wallet in live mode to continue.");
       const token = await auth();
@@ -1554,7 +1579,15 @@ function ProjectDetail({
               />
             ) : (
               <>
-                {open ? (
+                {open && !account.user ? (
+                  <div className="payment-inline">
+                    <h3>Create an account to fund this project.</h3>
+                    <p>Your dashboard, profile, and projects stay available without connecting Pollar.</p>
+                    <button type="button" className="button primary full" onClick={onCreateAccount}>Create account</button>
+                  </div>
+                ) : open && !pollar.ready ? (
+                  <PaymentAccess />
+                ) : open ? (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -1679,20 +1712,23 @@ function ProjectDetail({
 }
 
 function DashboardPage({ auth, notify, onCreateAccount }: { auth: Auth; notify: Notify; onCreateAccount: () => void }) {
-  const wallet = useWallet(),
-    account = useAccount(),
+  const account = useAccount(),
     [data, setData] = useState<Dashboard | null>(null),
     [busy, setBusy] = useState(false);
   async function load() {
     setBusy(true);
     try {
-      setData(await api<Dashboard>("/users/me/dashboard", {}, await auth()));
+      if (!account.token) throw new Error("Sign in to load your dashboard.");
+      setData(await api<Dashboard>("/users/me/dashboard", {}, account.token));
     } catch (e) {
       notify({ kind: "error", text: errorMessage(e) });
     } finally {
       setBusy(false);
     }
   }
+  useEffect(() => {
+    if (!DEMO && account.token) void load();
+  }, [account.token]);
   async function answerInvitation(id: string, answer: "accept" | "decline") {
     setBusy(true);
     try {
@@ -1729,28 +1765,8 @@ function DashboardPage({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
       </div>
       {!DEMO && !account.user ? (
         <AccountWalletStep step="account" onCreateAccount={onCreateAccount} />
-      ) : !DEMO && !wallet.connected ? (
-        <AccountWalletStep step="wallet" onCreateAccount={onCreateAccount} />
       ) : !DEMO && !data ? (
-        <Empty
-          title={
-            wallet.connected
-              ? "Your wallet. Your workspace."
-              : "Your next chapter starts here."
-          }
-        >
-          {wallet.connected ? (
-            <button
-              className="button primary"
-              disabled={busy}
-              onClick={() => void load()}
-            >
-              {busy ? "Verifying…" : "Sign in to load activity"}
-            </button>
-          ) : (
-            "Connect your wallet to see your projects and contributions."
-          )}
-        </Empty>
+        busy ? <Loading /> : <Empty title="We couldn’t load your dashboard."><button className="button primary" onClick={() => void load()}>Try again</button></Empty>
       ) : (
         <>
           {!!data?.invitations.length && (
@@ -1897,19 +1913,18 @@ function PollarWalletPanel({ notify }: { notify: Notify }) {
   return (
     <div className="panel pollar-wallet-panel">
       <div>
-        <span className="eyebrow">SEPARATE FROM PROJECT ESCROW</span>
-        <h2>Pollar wallet &amp; payments</h2>
+        <span className="eyebrow">PAYMENT SETTINGS</span>
+        <h2>Pollar payments</h2>
         <p>
-          Use Pollar for direct SOL and stablecoin transfers. CollabForge
-          project funding still uses the Anchor escrow and your connected
-          Solana wallet.
+          Link Pollar only when you want to fund a project or move SOL/stablecoins.
+          Account access, the dashboard, and posting projects do not require it.
         </p>
       </div>
       {!pollar.configured ? (
         <p className="form-note">Pollar payments are not configured yet. Your CollabForge account and connected wallet still work normally.</p>
       ) : !pollar.ready ? (
         <button type="button" className="button secondary" disabled={pollar.configStatus === "loading"} onClick={pollar.openLogin}>
-          {pollar.configStatus === "loading" ? "Opening payments…" : "Open Pollar payments"}
+          {pollar.configStatus === "loading" ? "Opening payments…" : "Link Pollar payments"}
         </button>
       ) : pollar.solanaWallet ? (
         <>
@@ -1972,7 +1987,6 @@ function Profile({
   onCreateAccount: () => void;
 }) {
   const wallet = useWallet(),
-    pollar = usePollarAccount(),
     account = useAccount(),
     [name, setName] = useState(""),
     [bio, setBio] = useState(""),
@@ -1987,17 +2001,6 @@ function Profile({
     );
     setAvatar(user?.avatar_url || "");
   }, [user]);
-  async function load() {
-    setBusy(true);
-    try {
-      if (!account.token) throw new Error("Sign in to load your profile.");
-      setUser(await api<User>("/users/me", {}, account.token));
-    } catch (e) {
-      notify({ kind: "error", text: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
-  }
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -2029,40 +2032,24 @@ function Profile({
         <h1>A little about you.</h1>
         <p>Help future collaborators put a person to the possibilities.</p>
       </div>
-      <PollarWalletPanel notify={notify} />
       {!DEMO && !user ? (
         <AccountWalletStep step="account" onCreateAccount={onCreateAccount} />
       ) : (
-        <div className="panel profile-panel">
-          <div className="profile-cover">
-            <span>✳</span>
-            <span>Ideas grow better together.</span>
-          </div>
-          <div className="profile-body">
-            <div className="profile-avatar">
-              {name ? name.slice(0, 2).toUpperCase() : "YOU"}
+        <>
+          <div className="panel profile-panel">
+            <div className="profile-cover">
+              <span>✳</span>
+              <span>Ideas grow better together.</span>
             </div>
-            <p className="mono muted">
-              {wallet.publicKey
-                ? shortAddress(wallet.publicKey.toBase58())
-                : "Sample profile"}
-            </p>
-            {!user && !DEMO ? (
-              <div className="profile-signin">
-                <h2>Your wallet. Your profile.</h2>
-                <p>
-                  Sign a message to load your profile. This verifies wallet
-                  ownership and does not submit a transaction.
-                </p>
-                <button
-                  className="button primary"
-                  disabled={busy}
-                  onClick={() => void load()}
-                >
-                  {busy ? "Verifying wallet…" : "Sign in with wallet"}
-                </button>
+            <div className="profile-body">
+              <div className="profile-avatar">
+                {name ? name.slice(0, 2).toUpperCase() : "YOU"}
               </div>
-            ) : (
+              <p className="mono muted">
+                {wallet.publicKey
+                  ? shortAddress(wallet.publicKey.toBase58())
+                  : "Sample profile"}
+              </p>
               <form onSubmit={save}>
                 <fieldset disabled={DEMO || busy}>
                   <label>
@@ -2103,9 +2090,10 @@ function Profile({
                   </p>
                 )}
               </form>
-            )}
+            </div>
           </div>
-        </div>
+          <PollarWalletPanel notify={notify} />
+        </>
       )}
     </section>
   );

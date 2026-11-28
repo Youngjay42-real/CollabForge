@@ -55,7 +55,7 @@ services:
         fromService:
           name: collabforge-api
           type: web
-          envVarKey: RENDER_EXTERNAL_URL
+          envVarKey: RENDER_EXTERNAL_HOSTNAME
       - key: NEXT_PUBLIC_PROGRAM_ID
         value: 9BsR6zvVVSEcvKYgPbSwpLUJGwE6Howw6QxivN1MKYPu
       - key: NEXT_PUBLIC_RPC_URL

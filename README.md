@@ -1,6 +1,6 @@
 # CollabForge
 
-Solana-native project funding, sequential milestone escrow, and contribution-weighted equity tokens. A custom Rust/Anchor program holds SOL and enforces payouts and token issuance; FastAPI provides normal email/password accounts and stores verified project activity; Next.js provides the collaboration interface. Pollar is reserved for optional Solana payments. Anchor project actions require a connected Solana wallet.
+Solana-native project funding, sequential milestone escrow, and contribution-weighted equity tokens. A custom Rust/Anchor program holds SOL and enforces payouts and token issuance; FastAPI provides normal email/password accounts and stores verified project activity; Next.js provides the collaboration interface. Pollar is a payments integration used only when a user funds/sponsors a project; account creation, dashboard, profile, and project posting do not require it. Anchor project actions require a connected Solana wallet.
 
 **Deployment status: release candidate validated locally; GitHub, devnet, and Render rollout are in progress.** The program address below comes from the checked-in deployment keypair and has passed local-validator integration tests, but it is not a verified devnet deployment until the linked rollout is complete.
 
@@ -61,7 +61,7 @@ After installing the backend and frontend dependencies below and running `anchor
 bash scripts/dev-local.sh
 ```
 
-Open `http://localhost:3000`. This starts the real program on a local validator, a migrated SQLite API, and the live frontend. Each run creates an empty, disposable chain and database in `.tmp/local-session.*`; logs stay there after shutdown. Create a CollabForge email/password account, then connect a wallet for on-chain actions. Pollar configuration is only required to test its optional payment wallet. No deployment signer or production credentials are needed. Configure your wallet's custom RPC to `http://127.0.0.1:18899`, then fund its public address with the command printed by the script. Stop previous services on ports 3000, 8000, and 18899 first. Ctrl+C stops this script's services.
+Open `http://localhost:3000`. This starts the real program on a local validator, a migrated SQLite API, and the live frontend. Each run creates an empty, disposable chain and database in `.tmp/local-session.*`; logs stay there after shutdown. Create a CollabForge email/password account to use the dashboard and profile, then connect a wallet for on-chain actions. Pollar is required only when funding/sponsoring a project (payment). No deployment signer or production credentials are needed. Configure your wallet's custom RPC to `http://127.0.0.1:18899`, then fund its public address with the command printed by the script. Stop previous services on ports 3000, 8000, and 18899 first. Ctrl+C stops this script's services.
 
 If another application uses port 8000, run `API_PORT=18000 bash scripts/dev-local.sh`. `WEB_PORT` can also be overridden. The launcher sets matching API URLs and authentication origins automatically.
 
@@ -184,7 +184,7 @@ cd frontend
 LOCAL_WALLET_E2E=true npm run test:browser
 ```
 
-This creates a disposable CollabForge account, uses a Phantom-compatible test provider, signs real transactions with an ephemeral key held in the Node test process, and exercises project creation, funding, claiming, milestone completion, and wallet linking. It does not test the actual Phantom extension's approval UI. Set `PLAYWRIGHT_BASE_URL` if you changed `WEB_PORT`.
+This creates a disposable CollabForge account, uses a Phantom-compatible test provider, signs real transactions with an ephemeral key held in the Node test process, and exercises project creation, funding, claiming, milestone completion, and wallet linking. Funding uses Pollar as the payment layer, so supply a signed-in Pollar payment session with `POLLAR_E2E_STORAGE_STATE`; do not commit it. The test does not exercise the actual approval UI. Set `PLAYWRIGHT_BASE_URL` if you changed `WEB_PORT`.
 
 ## Deploy the program to devnet
 

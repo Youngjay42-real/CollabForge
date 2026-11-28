@@ -69,6 +69,12 @@ def test_regular_account_registration_login_and_wallet_link(environment) -> None
         json={"email": account["email"], "password": account["password"]},
     )
     token = logged_in.json()["access_token"]
+    dashboard = client.get(
+        "/users/me/dashboard",
+        headers={"Authorization": "Bearer " + token},
+    )
+    assert dashboard.status_code == 200, dashboard.text
+    assert dashboard.json()["projects"] == []
     key = SigningKey(bytes([29]) * 32)
     wallet = base58.b58encode(bytes(key.verify_key)).decode()
     challenge = client.post("/auth/challenge", json={"wallet_address": wallet}).json()

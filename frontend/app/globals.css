@@ -341,6 +341,22 @@ hr {
   color: #c64c4c;
   font-size: 13px;
 }
+.funding-panel .payment-gate {
+  margin: 0;
+  padding: 4px 0 18px;
+  border: 0;
+  box-shadow: none;
+}
+.payment-inline {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 18px;
+}
+.payment-inline p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.6;
+}
 .pollar-wallet-panel {
   display: grid;
   gap: 12px;

@@ -12,6 +12,9 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || "http://localhost:3000",
+    ...(process.env.POLLAR_E2E_STORAGE_STATE
+      ? { storageState: process.env.POLLAR_E2E_STORAGE_STATE }
+      : {}),
     launchOptions: {
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
     },

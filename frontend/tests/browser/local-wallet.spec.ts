@@ -3,6 +3,10 @@ import { createPrivateKey, sign } from "node:crypto";
 import { Connection, Keypair } from "@solana/web3.js";
 
 test("live local wallet creates, funds, claims, and completes a project", async ({ page }) => {
+  test.skip(
+    !process.env.POLLAR_E2E_STORAGE_STATE,
+    "Funding a project requires a signed-in Pollar payment session.",
+  );
   test.setTimeout(180000);
   const connection = new Connection("http://127.0.0.1:18899", "confirmed");
   expect(await connection.getGenesisHash()).not.toBe("EtWTRABZaYq6iMfeYKouRu166VU2xqa1");
@@ -84,7 +88,6 @@ test("live local wallet creates, funds, claims, and completes a project", async 
   await expect(page.locator(".milestone.finished")).toHaveCount(1, { timeout: 45000 });
   await page.screenshot({ path: "../.tmp/local-wallet-project.png", fullPage: true });
   await page.goto("/dashboard");
-  await page.getByRole("button", { name: "Sign in to load activity" }).click();
-  await expect(page.locator(".project-card").filter({ hasText: name })).toBeVisible();
+  await expect(page.locator(".project-card").filter({ hasText: name })).toBeVisible({ timeout: 30000 });
   expect(errors).toEqual([]);
 });
