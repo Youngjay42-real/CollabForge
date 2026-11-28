@@ -33,7 +33,6 @@ import bs58 from "bs58";
 import { ThemeToggle, InteractiveHero, useScrollReveal } from "./experience";
 import { api } from "@/lib/api";
 import {
-  buildInitialize,
   explorerUrl,
   instructionFromIntent,
   NETWORK,
@@ -848,12 +847,9 @@ function Explore() {
 }
 
 function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: Notify; onCreateAccount: () => void }) {
-  const wallet = useWallet(),
-    { connection } = useConnection(),
-    account = useAccount(),
+  const account = useAccount(),
     pollar = usePollarAccount(),
-    router = useRouter(),
-    who = wallet.publicKey?.toBase58() || pollar.solanaWallet || account.user?.id || "pollar";
+    router = useRouter();
   const [name, setName] = useState(""),
     [description, setDescription] = useState(""),
     [goal, setGoal] = useState(""),
@@ -868,7 +864,6 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
     [busy, setBusy] = useState(false),
     [savingDraft, setSavingDraft] = useState(false),
     [step, setStep] = useState("");
-  const [pending, savePending] = useRecovery("collabforge:create:" + who);
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("draft");
     if (id) setDraftId(id);
@@ -962,8 +957,6 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
     notify(null);
     try {
       if (DEMO) throw new Error("Demo mode is read-only.");
-      if (!pollar.ready)
-        throw new Error("Link Pollar payments before publishing a project.");
       const amount = parseSol(goal),
         fundingDeadline = Math.floor(
           new Date(deadline + "T23:59:59").getTime() / 1000,
@@ -975,101 +968,29 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
       if (!name.trim() || !description.trim() || clean.some((m) => !m.title))
         throw new Error("Add a name, story, and at least one milestone title.");
       const token = await auth();
-
-      // Hackathon / Pollar path: publish a visible Explore listing without Phantom.
-      if (!wallet.publicKey || !wallet.signTransaction) {
-        setStep("Publishing with Pollar…");
-        let paymentWallet = pollar.solanaWallet;
-        if (!paymentWallet && pollar.ready) {
-          try {
-            paymentWallet = await pollar.createWallet();
-          } catch (walletError) {
-            // Pollar "Never" mode blocks provisioning; still publish the listing.
-            const code =
-              walletError &&
-              typeof walletError === "object" &&
-              "code" in walletError &&
-              typeof (walletError as { code: unknown }).code === "string"
-                ? (walletError as { code: string }).code
-                : walletError instanceof Error
-                  ? walletError.message
-                  : "";
-            if (code !== "SDK_WALLET_PROVISIONING_DISABLED") throw walletError;
-          }
-        }
-        const created = await api<Project>(
-          "/projects/listings",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              name: name.trim(),
-              description: description.trim(),
-              funding_goal: amount.toString(),
-              funding_deadline: fundingDeadline,
-              milestones: clean,
-              ...(paymentWallet ? { creator_wallet: paymentWallet } : {}),
-            }),
-          },
-          token,
-        );
-        await clearDraft(token);
-        notify({
-          kind: "success",
-          text: paymentWallet
-            ? "Your project is live on Explore. Backers can fund it with Pollar."
-            : "Project is live on Explore. Enable Pollar wallet creation (On demand) in the Pollar dashboard to attach payments.",
-        });
-        router.push("/projects/" + created.id);
-        return;
-      }
-
-      setStep("Verify your wallet…");
-      let submitted = pending;
-      if (!submitted) {
-        const built = buildInitialize(
-          wallet.publicKey,
-          name.trim(),
-          amount,
-          clean.length,
-          fundingDeadline,
-        );
-        const payload = {
-          name: name.trim(),
-          description: description.trim(),
-          funding_goal: amount.toString(),
-          funding_deadline: fundingDeadline,
-          milestones: clean,
-          onchain_address: built.project.toBase58(),
-        };
-        setStep("Simulating, then review in your wallet…");
-        const signature = await sendAndConfirm(
-          connection,
-          wallet.publicKey,
-          wallet.signTransaction as <T extends Transaction>(t: T) => Promise<T>,
-          built.instruction,
-          (s) =>
-            savePending({
-              signature: s,
-              payload: { ...payload, tx_signature: s },
-            }),
-        );
-        submitted = {
-          signature,
-          payload: { ...payload, tx_signature: signature },
-        };
-      }
-      setStep("Recording the confirmed project…");
+      setStep("Publishing…");
+      // Demo path: publish to Explore without Phantom/Pollar wallet provisioning.
       const created = await api<Project>(
-        "/projects",
-        { method: "POST", body: JSON.stringify(submitted.payload) },
+        "/projects/listings",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: name.trim(),
+            description: description.trim(),
+            funding_goal: amount.toString(),
+            funding_deadline: fundingDeadline,
+            milestones: clean,
+            ...(pollar.solanaWallet
+              ? { creator_wallet: pollar.solanaWallet }
+              : {}),
+          }),
+        },
         token,
       );
-      savePending(null);
       await clearDraft(token);
       notify({
         kind: "success",
-        text: "Your project is ready for collaborators.",
-        signature: submitted.signature,
+        text: "Your project is live on Explore.",
       });
       router.push("/projects/" + created.id);
     } catch (e) {
@@ -1091,12 +1012,12 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
         <h1>{draftId ? "Continue your project." : "Bring your idea to life."}</h1>
         <p>
           Save a draft anytime and come back later. Publish when the plan is ready —
-          funding uses Pollar.
+          no wallet required for this demo.
         </p>
       </div>
       <div className="form-layout">
         <form className="panel form-panel" onSubmit={submit}>
-          <fieldset disabled={DEMO || busy || !!pending}>
+          <fieldset disabled={DEMO || busy}>
             <h2>The big picture</h2>
             <label>
               Project name
@@ -1218,53 +1139,25 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
               </button>
             )}
           </fieldset>
-          {pending ? (
-            <RecoveryPanel
-              pending={pending}
-              busy={busy}
-              onRetry={() => void submit()}
-              onClear={() => savePending(null)}
-            />
-          ) : (
-            <div className="create-actions">
-              <button
-                type="button"
-                className="button secondary full"
-                disabled={busy || savingDraft || DEMO}
-                onClick={() => void saveDraft()}
-              >
-                {savingDraft ? "Saving draft…" : draftId ? "Save progress" : "Save draft & finish later"}
-              </button>
-              <button
-                className="button primary full"
-                disabled={busy || DEMO || !pollar.ready}
-              >
-                {busy ? step || "Publishing…" : "Publish project"}
-              </button>
-              {!pollar.ready && (
-                <div className="payment-inline">
-                  <p>Link Pollar before publishing so the project can receive funding.</p>
-                  {pollar.configured ? (
-                    <button type="button" className="button secondary full" onClick={pollar.openLogin}>
-                      Link Pollar payments
-                    </button>
-                  ) : (
-                    <p className="field-error">Pollar is not configured in this environment.</p>
-                  )}
-                </div>
-              )}
-              {pollar.ready && !pollar.solanaWallet && (
-                <p className="form-note">
-                  Pollar is linked, but wallet creation looks disabled. You can still publish
-                  to Explore; for payments, set Wallet creation to <strong>On demand</strong> in
-                  Pollar → Wallets → Settings (and enable Solana).
-                </p>
-              )}
-              <p className="form-note">
-                Drafts stay on your dashboard until you publish. You can stop anytime and continue later.
-              </p>
-            </div>
-          )}
+          <div className="create-actions">
+            <button
+              type="button"
+              className="button secondary full"
+              disabled={busy || savingDraft || DEMO}
+              onClick={() => void saveDraft()}
+            >
+              {savingDraft ? "Saving draft…" : draftId ? "Save progress" : "Save draft & finish later"}
+            </button>
+            <button
+              className="button primary full"
+              disabled={busy || DEMO}
+            >
+              {busy ? step || "Publishing…" : "Publish project"}
+            </button>
+            <p className="form-note">
+              Drafts stay on your dashboard until you publish. You can stop anytime and continue later.
+            </p>
+          </div>
         </form>
         <aside>
           <div className="panel guidance">
