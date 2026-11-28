@@ -355,15 +355,20 @@ def create_app(
 
     @application.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        details = []
+        for item in exc.errors():
+            message = str(item.get("msg") or "Invalid value.")
+            if message.lower().startswith("value error,"):
+                message = message.split(",", 1)[1].strip()
+            details.append({"field": list(item["loc"]), "message": message})
         return JSONResponse(
             {
                 "error": {
                     "code": "VALIDATION_ERROR",
-                    "message": "Check the request fields.",
-                    "details": [
-                        {"field": list(e["loc"]), "message": e["msg"]}
-                        for e in exc.errors()
-                    ],
+                    "message": details[0]["message"]
+                    if details
+                    else "Check the request fields.",
+                    "details": details,
                 }
             },
             status_code=422,

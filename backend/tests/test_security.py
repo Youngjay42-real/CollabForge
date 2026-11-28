@@ -103,6 +103,22 @@ def test_empty_database_migrates_on_startup(tmp_path) -> None:
         assert created.json()["user"]["email"] == "neon@example.com"
 
 
+def test_invalid_register_email_returns_clear_ui_message(environment) -> None:
+    _, client, _ = environment
+    response = client.post(
+        "/auth/register",
+        json={
+            "email": "test@gmail",
+            "password": "password1",
+            "username": "Test",
+        },
+    )
+    assert response.status_code == 422, response.text
+    body = response.json()["error"]
+    assert body["message"] == "Enter a valid email address."
+    assert body["details"][0]["message"] == "Enter a valid email address."
+
+
 def test_regular_account_registration_login_and_wallet_link(environment) -> None:
     _, client, _ = environment
     account = {
