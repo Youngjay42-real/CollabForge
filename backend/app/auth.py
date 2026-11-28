@@ -203,7 +203,15 @@ def register(
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise ApiError("EMAIL_EXISTS", "An account already exists for this email.", 409)
+        if db.scalar(select(User.id).where(User.email == body.email)) is not None:
+            raise ApiError(
+                "EMAIL_EXISTS", "An account already exists for this email.", 409
+            )
+        raise ApiError(
+            "ACCOUNT_CREATE_FAILED",
+            "Could not create this account. Confirm the database schema is migrated, then retry.",
+            500,
+        )
     return session_result(user, request.app.state.settings)
 
 

@@ -47,6 +47,40 @@ def test_render_hostname_environment_is_normalized(monkeypatch: pytest.MonkeyPat
     assert settings.cors_origins == "https://collabforge-web.onrender.com"
 
 
+def test_unmigrated_schema_blocks_startup(tmp_path) -> None:
+    database = tmp_path / "old.db"
+    settings = Settings(
+        database_url=f"sqlite:///{database}",
+        jwt_secret="test-secret-" * 5,
+        app_origin="http://localhost:3000",
+        cors_origins="http://localhost:3000",
+    )
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(settings.database_url)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE users (
+                  id VARCHAR(36) PRIMARY KEY,
+                  wallet_address VARCHAR(44) NOT NULL UNIQUE,
+                  username VARCHAR(80),
+                  bio TEXT,
+                  avatar_url VARCHAR(500),
+                  reputation_score INTEGER NOT NULL DEFAULT 0,
+                  created_at TIMESTAMP NOT NULL
+                )
+                """
+            )
+        )
+    engine.dispose()
+    app = create_app(settings, StubChain(settings))
+    with pytest.raises(RuntimeError, match="missing account columns"):
+        with TestClient(app):
+            pass
+
+
 def test_regular_account_registration_login_and_wallet_link(environment) -> None:
     _, client, _ = environment
     account = {

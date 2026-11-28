@@ -24,8 +24,13 @@ export async function api<T>(
       cache: "no-store",
       signal: init.signal || AbortSignal.timeout(25000),
     });
-  } catch {
-    throw new Error("The API is unavailable. Check its connection and retry.");
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new Error("The API timed out. Check its connection and retry.");
+    }
+    throw new Error(
+      `The API is unavailable (${BASE}). Check its connection and retry.`,
+    );
   }
   const data = await response.json().catch(() => null);
   if (!response.ok)

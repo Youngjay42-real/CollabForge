@@ -8,8 +8,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import create_engine, event, func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import create_engine, event, func, inspect, select, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from . import auth
@@ -41,6 +41,28 @@ from .schemas import (
     MemberRoleInput,
     VerifiersInput,
 )
+
+
+def ensure_account_schema(engine: Any) -> None:
+    """Fail fast when the DB predates email/password accounts."""
+    columns = {column["name"] for column in inspect(engine).get_columns("users")}
+    required = {"email", "password_hash"}
+    missing = sorted(required - columns)
+    if missing:
+        raise RuntimeError(
+            "Database is missing account columns "
+            + ", ".join(missing)
+            + ". Run `alembic upgrade head` before starting the API."
+        )
+    nullable = {
+        column["name"]: column["nullable"]
+        for column in inspect(engine).get_columns("users")
+    }
+    if not nullable.get("wallet_address", False):
+        raise RuntimeError(
+            "users.wallet_address must be nullable for email accounts. "
+            "Run `alembic upgrade head` before starting the API."
+        )
 
 
 def contribution_view(item: Contribution) -> dict[str, Any]:
@@ -262,6 +284,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         settings.validate()
+        ensure_account_schema(engine)
         yield
         gateway.close()
         limiter.close()
@@ -321,6 +344,30 @@ def create_app(
                 }
             },
             status_code=409,
+        )
+
+    @application.exception_handler(SQLAlchemyError)
+    async def database_error(_: Request, __: SQLAlchemyError) -> JSONResponse:
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "DATABASE_ERROR",
+                    "message": "The database rejected this request. If account creation fails, run database migrations and retry.",
+                }
+            },
+            status_code=500,
+        )
+
+    @application.exception_handler(Exception)
+    async def unexpected_error(_: Request, __: Exception) -> JSONResponse:
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "Something went wrong on the server. Please retry.",
+                }
+            },
+            status_code=500,
         )
 
     @application.middleware("http")
