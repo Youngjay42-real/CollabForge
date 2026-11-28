@@ -948,38 +948,68 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
       setSavingDraft(false);
     }
   }
+  async function clearDraft(token: string) {
+    if (!draftId) return;
+    try {
+      await api(`/projects/drafts/${draftId}`, { method: "DELETE" }, token);
+    } catch {
+      /* Published project matters more than draft cleanup. */
+    }
+  }
   async function submit(event?: FormEvent) {
     event?.preventDefault();
     setBusy(true);
     notify(null);
     try {
+      if (DEMO) throw new Error("Demo mode is read-only.");
       if (!pollar.ready)
         throw new Error("Link Pollar payments before publishing a project.");
-      if (DEMO)
-        throw new Error("Demo mode is read-only.");
+      const amount = parseSol(goal),
+        fundingDeadline = Math.floor(
+          new Date(deadline + "T23:59:59").getTime() / 1000,
+        ),
+        clean = milestones.map((m) => ({
+          title: m.title.trim(),
+          description: m.description.trim(),
+        }));
+      if (!name.trim() || !description.trim() || clean.some((m) => !m.title))
+        throw new Error("Add a name, story, and at least one milestone title.");
+      const token = await auth();
+
+      // Hackathon / Pollar path: publish a visible Explore listing without Phantom.
       if (!wallet.publicKey || !wallet.signTransaction) {
-        await saveDraft({ quiet: true });
+        setStep("Publishing with Pollar…");
+        if (!pollar.solanaWallet) await pollar.createWallet();
+        const paymentWallet = pollar.solanaWallet;
+        if (!paymentWallet)
+          throw new Error("Create a Pollar Solana wallet before publishing.");
+        const created = await api<Project>(
+          "/projects/listings",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name: name.trim(),
+              description: description.trim(),
+              funding_goal: amount.toString(),
+              funding_deadline: fundingDeadline,
+              milestones: clean,
+              creator_wallet: paymentWallet,
+            }),
+          },
+          token,
+        );
+        await clearDraft(token);
         notify({
           kind: "success",
-          text: "Progress saved as a draft. Continue anytime from your dashboard. Funding uses Pollar.",
+          text: "Your project is live on Explore. Backers can fund it with Pollar.",
         });
-        router.push("/dashboard");
+        router.push("/projects/" + created.id);
         return;
       }
+
       setStep("Verify your wallet…");
-      const token = await auth();
       let submitted = pending;
       if (!submitted) {
-        const amount = parseSol(goal),
-          fundingDeadline = Math.floor(
-            new Date(deadline + "T23:59:59").getTime() / 1000,
-          ),
-          clean = milestones.map((m) => ({
-            title: m.title.trim(),
-            description: m.description.trim(),
-          }));
-        if (!description.trim() || clean.some((m) => !m.title))
-          throw new Error("Describe the project and each milestone.");
         const built = buildInitialize(
           wallet.publicKey,
           name.trim(),
@@ -1019,13 +1049,7 @@ function CreateProject({ auth, notify, onCreateAccount }: { auth: Auth; notify: 
         token,
       );
       savePending(null);
-      if (draftId && account.token) {
-        try {
-          await api(`/projects/drafts/${draftId}`, { method: "DELETE" }, account.token);
-        } catch {
-          /* Published project matters more than draft cleanup. */
-        }
-      }
+      await clearDraft(token);
       notify({
         kind: "success",
         text: "Your project is ready for collaborators.",
@@ -2315,6 +2339,7 @@ function AdminPage({ notify }: { notify: Notify }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState<string | null>(null);
+  const [configured, setConfigured] = useState<boolean | null>(null);
   const [data, setData] = useState<AdminOverview | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -2323,6 +2348,9 @@ function AdminPage({ notify }: { notify: Notify }) {
     } catch {
       setToken(null);
     }
+    void api<{ configured: boolean }>("/admin/status")
+      .then((status) => setConfigured(status.configured))
+      .catch(() => setConfigured(false));
   }, []);
   async function load(adminToken: string) {
     setBusy(true);
@@ -2376,6 +2404,17 @@ function AdminPage({ notify }: { notify: Notify }) {
           <h1>Admin dashboard.</h1>
           <p>Sign in with the ADMIN_EMAIL and ADMIN_PASSWORD from your environment.</p>
         </div>
+        {configured === false && (
+          <div className="panel payment-inline" role="status">
+            <h3>Admin is not configured on the API yet.</h3>
+            <p>
+              In Render, open the <strong>backend/API</strong> service → Environment, add:
+            </p>
+            <p className="mono">ADMIN_EMAIL=admin@yourdomain.com</p>
+            <p className="mono">ADMIN_PASSWORD=a-long-secret</p>
+            <p>Save, redeploy the API, then refresh this page.</p>
+          </div>
+        )}
         <form className="panel form-panel" onSubmit={login}>
           <label>
             Admin email
@@ -2385,7 +2424,7 @@ function AdminPage({ notify }: { notify: Notify }) {
             Admin password
             <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
           </label>
-          <button className="button primary" disabled={busy}>
+          <button className="button primary" disabled={busy || configured === false}>
             {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>

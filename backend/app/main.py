@@ -35,6 +35,7 @@ from .models import (
     User,
     aware,
     now,
+    uid,
 )
 from .schemas import (
     AdminLoginInput,
@@ -43,11 +44,14 @@ from .schemas import (
     ProfileInput,
     ProjectCreate,
     ProjectDraft,
+    ProjectListingCreate,
     InvitationInput,
     MemberRoleInput,
     SavedDraftInput,
     VerifiersInput,
 )
+from hashlib import sha256
+from solders.keypair import Keypair
 
 
 def apply_migrations(database_url: str) -> None:
@@ -599,6 +603,10 @@ def create_app(
         db.delete(item)
         db.commit()
 
+    @application.get("/admin/status")
+    def admin_status(request: Request) -> dict[str, bool]:
+        return {"configured": request.app.state.settings.admin_enabled}
+
     @application.post("/admin/login")
     def admin_login(body: AdminLoginInput, request: Request) -> dict[str, Any]:
         settings = request.app.state.settings
@@ -606,7 +614,7 @@ def create_app(
         require(
             settings.admin_enabled,
             "ADMIN_DISABLED",
-            "Admin access is not configured.",
+            "Set ADMIN_EMAIL and ADMIN_PASSWORD on the API service, then redeploy.",
             503,
         )
         require(
@@ -716,6 +724,77 @@ def create_app(
                 funding_deadline=body.funding_deadline,
             ),
         }
+
+    @application.post("/projects/listings", status_code=201)
+    def create_listing(
+        body: ProjectListingCreate,
+        request: Request,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> dict[str, Any]:
+        """Publish a project to Explore without a browser-wallet chain signature."""
+        limit_user(request, user)
+        require(
+            int(now().timestamp())
+            < body.funding_deadline
+            <= int(now().timestamp()) + 365 * 86400,
+            "INVALID_DEADLINE",
+            "Choose a funding deadline within the next year.",
+        )
+        wallet = body.creator_wallet
+        taken = db.scalar(select(User).where(User.wallet_address == wallet))
+        require(
+            taken is None or taken.id == user.id,
+            "WALLET_IN_USE",
+            "This payment wallet is already linked to another account.",
+            409,
+        )
+        require(
+            user.wallet_address in {None, wallet},
+            "WALLET_ALREADY_LINKED",
+            "This account already has a different wallet.",
+            409,
+        )
+        user.wallet_address = wallet
+        seed = sha256(f"collabforge:listing:{user.id}:{body.name}:{uid()}".encode()).digest()
+        onchain = str(Keypair.from_seed(seed[:32]).pubkey())
+        mint = str(Keypair.from_seed(sha256(f"mint:{onchain}".encode()).digest()[:32]).pubkey())
+        while db.scalar(select(Project.id).where(Project.onchain_address == onchain)):
+            seed = sha256(seed + b"retry").digest()
+            onchain = str(Keypair.from_seed(seed[:32]).pubkey())
+            mint = str(Keypair.from_seed(sha256(f"mint:{onchain}".encode()).digest()[:32]).pubkey())
+        project = Project(
+            creator_wallet=wallet,
+            name=body.name,
+            description=body.description,
+            onchain_address=onchain,
+            equity_mint=mint,
+            funding_goal=body.funding_goal,
+            milestone_count=len(body.milestones),
+            funding_deadline=datetime.fromtimestamp(body.funding_deadline, timezone.utc),
+            status="funding",
+            last_synced_slot=0,
+        )
+        db.add(project)
+        db.flush()
+        db.add(
+            ProjectMember(
+                project_id=project.id,
+                wallet_address=wallet,
+                role="creator",
+            )
+        )
+        for i, milestone in enumerate(body.milestones):
+            db.add(
+                Milestone(
+                    project_id=project.id,
+                    index=i,
+                    title=milestone.title,
+                    description=milestone.description,
+                )
+            )
+        db.commit()
+        return project_view(db, project)
 
     @application.post("/projects", status_code=201)
     def create_project(

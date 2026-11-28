@@ -116,6 +116,13 @@ class ProjectCreate(ProjectDraft):
     _address = field_validator("onchain_address")(address)
 
 
+class ProjectListingCreate(ProjectDraft):
+    """Off-chain project listing for the Pollar/hackathon publish path."""
+
+    creator_wallet: str
+    _wallet = field_validator("creator_wallet")(address)
+
+
 class ContributeInput(Input):
     amount: Money
 

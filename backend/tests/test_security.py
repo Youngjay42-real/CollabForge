@@ -103,6 +103,40 @@ def test_empty_database_migrates_on_startup(tmp_path) -> None:
         assert created.json()["user"]["email"] == "neon@example.com"
 
 
+def test_pollar_listing_publish_appears_on_explore(environment) -> None:
+    _, client, _ = environment
+    account = client.post(
+        "/auth/register",
+        json={
+            "email": "publisher@example.com",
+            "password": "correct-horse-42",
+            "username": "Publisher",
+        },
+    ).json()
+    headers = {"Authorization": "Bearer " + account["access_token"]}
+    wallet = base58.b58encode(bytes(SigningKey(bytes([41]) * 32).verify_key)).decode()
+    deadline = int(time.time()) + 40 * 86400
+    created = client.post(
+        "/projects/listings",
+        headers=headers,
+        json={
+            "name": "Live Listing",
+            "description": "Visible on Explore without Phantom.",
+            "funding_goal": "2000000000",
+            "funding_deadline": deadline,
+            "milestones": [{"title": "Ship demo", "description": "Working UI"}],
+            "creator_wallet": wallet,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "Live Listing"
+    listed = client.get("/projects")
+    assert listed.status_code == 200
+    assert any(item["name"] == "Live Listing" for item in listed.json()["items"])
+    me = client.get("/users/me", headers=headers).json()
+    assert me["wallet_address"] == wallet
+
+
 def test_project_draft_save_and_admin_overview(environment, monkeypatch) -> None:
     _, client, _ = environment
     account = client.post(
