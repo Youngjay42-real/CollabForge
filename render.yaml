@@ -1,0 +1,77 @@
+# Deploy this directory as the Git repository root. Supply secrets in Render.
+services:
+  - type: web
+    name: collabforge-api
+    runtime: python
+    plan: starter
+    region: frankfurt
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt -c requirements.lock.txt
+    preDeployCommand: alembic upgrade head
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: ENVIRONMENT
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: collabforge-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AUTH_DOMAIN
+        fromService:
+          name: collabforge-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: CORS_ORIGINS
+        fromService:
+          name: collabforge-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: PROGRAM_ID
+        value: 9BsR6zvVVSEcvKYgPbSwpLUJGwE6Howw6QxivN1MKYPu
+      - key: SOLANA_RPC_URL
+        value: https://api.devnet.solana.com
+      - key: SOLANA_NETWORK
+        value: devnet
+  - type: web
+    name: collabforge-web
+    runtime: node
+    plan: starter
+    region: frankfurt
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- -p $PORT
+    healthCheckPath: /
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.1
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          name: collabforge-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_PROGRAM_ID
+        value: 9BsR6zvVVSEcvKYgPbSwpLUJGwE6Howw6QxivN1MKYPu
+      - key: NEXT_PUBLIC_RPC_URL
+        value: https://api.devnet.solana.com
+      - key: NEXT_PUBLIC_POLLAR_PUBLISHABLE_KEY
+        sync: false
+      - key: NEXT_PUBLIC_SOLANA_NETWORK
+        value: devnet
+      - key: NEXT_PUBLIC_DEMO_MODE
+        value: "false"
+
+databases:
+  - name: collabforge-db
+    plan: 0.1c-256mb
+    region: frankfurt
+    postgresMajorVersion: "18"
+    databaseName: collabforge
+    user: collabforge
+    ipAllowList: []
